@@ -101,16 +101,36 @@ pub fn ignored(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The TypeScript or JavaScript test calls in `text` that skip, isolate or
-/// stub a test, each as the call and its title.
-pub fn skips(text: &str) -> Vec<String> {
+/// The skipped tests in `text`, each as the skip and the test it is on. In
+/// Rust both are the name of an ignored test. Elsewhere the skip is a test
+/// call that skips, isolates or stubs, written as the call and its title,
+/// and the test is the title.
+pub fn skipped(path: &str, text: &str) -> Vec<(String, String)> {
+    if is_rust(path) {
+        let names = ignored(text).into_iter();
+        return names.map(|name| (name.clone(), name)).collect();
+    }
     let skips = calls(text).into_iter().filter(|call| {
         let skipping = |m: &String| SKIP_MODIFIERS.contains(&m.as_str());
         SKIP_ALIASES.contains(&call.name.as_str()) || call.modifiers.iter().any(skipping)
     });
     skips
-        .map(|call| format!("{}{} {}", call.name, call.chain, call.title))
+        .map(|call| {
+            let skip = format!("{}{} {}", call.name, call.chain, call.title);
+            (skip, call.title)
+        })
         .collect()
+}
+
+/// Whether `text` still holds the test a skip was on: a function of that
+/// name in Rust, a test call with that title elsewhere.
+pub fn has_test(path: &str, text: &str, test: &str) -> bool {
+    if !is_rust(path) {
+        return calls(text).iter().any(|call| call.title == test);
+    }
+    let code = lex::code(text, Lang::Rust);
+    let mut names = code.split("fn ").skip(1);
+    names.any(|rest| rest.split(|c| !is_ident(c)).next() == Some(test))
 }
 
 /// Every test call in `text`. Comments, strings and regexes are blanked
@@ -383,6 +403,11 @@ pub mod tests {
     /// Builds an attribute from its body.
     pub fn attr(body: &str) -> String {
         format!("#{}{body}]", '[')
+    }
+
+    fn skips(text: &str) -> Vec<String> {
+        let skipped = skipped("a.ts", text).into_iter();
+        skipped.map(|(skip, _)| skip).collect()
     }
 
     #[test]
