@@ -8,8 +8,12 @@ already pays for. The MVP does exactly that: issue in, pull request out.
 Most of the code in this repository is written by coding agents, and the
 product is used to build itself.
 
-- **A human approves every merge.** A person reviews each pull request, approves
-  it, and is accountable for it. Agents cannot merge on their own.
+- **Every change is reviewed, and a person is accountable for it.** A second
+  model reviews each pull request before it is merged. Routine pull requests
+  are then merged by an agent; the owner merges anything that changes the
+  rules, the checks or the agent instructions, and every pull request from an
+  outside contributor. See
+  [09-process.md](docs/architecture/09-process.md).
 - **AI contributions are welcome.** AI-assisted and fully AI-authored pull
   requests are accepted on the same terms as any other. See
   [CONTRIBUTING.md](CONTRIBUTING.md) for how to disclose them.
