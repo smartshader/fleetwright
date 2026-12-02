@@ -1,0 +1,42 @@
+# Dependency allowlist.
+#
+# CI compares every crate manifest against this file and fails on anything not
+# listed here. Changing this file needs a decision record and the owner's
+# approval. See 01-layers.md and 08-enforcement.md.
+#
+# `workspace` lists the workspace crates a crate may depend on.
+# `external` lists the external libraries it may depend on. It starts small on
+# purpose and grows through decision records as each crate is built.
+
+[crates.domain]
+workspace = []
+external = ["serde", "thiserror", "uuid", "time"]
+
+[crates.app]
+workspace = ["domain"]
+external = ["serde", "thiserror", "uuid", "time"]
+
+[crates.server]
+workspace = ["domain", "app", "forge-github", "agent-claude", "sandbox-ci", "store-postgres"]
+external = []
+
+[plugins.forge-github]
+workspace = ["domain", "app"]
+external = []
+
+[plugins.agent-claude]
+workspace = ["domain", "app"]
+external = []
+
+[plugins.sandbox-ci]
+workspace = ["domain", "app"]
+external = []
+
+[plugins.store-postgres]
+workspace = ["domain", "app"]
+external = []
+
+# Libraries that must never appear in the core, whatever else is allowed.
+[forbidden]
+domain = ["tokio", "sqlx", "reqwest", "axum", "anyhow"]
+app = ["sqlx", "reqwest", "axum", "anyhow"]
