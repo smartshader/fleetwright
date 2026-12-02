@@ -1,0 +1,14 @@
+[package]
+name = "store-postgres"
+description = "StorePort implementation for Postgres."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain.workspace = true
+app.workspace = true
+
+[lints]
+workspace = true

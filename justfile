@@ -1,0 +1,47 @@
+# Fleetwright: one entry point. `just check` runs every rule that can run
+# locally; CI runs the same command. See docs/architecture/08-enforcement.md.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# Run every local check: format, lint, type check and tests for both stacks.
+default: check
+
+# Format, lint and test the Rust and TypeScript stacks.
+check: rust-fmt-check rust-lint rust-test ts-fmt-check ts-lint ts-typecheck ts-test
+
+# Rewrite files to the expected formatting in both stacks.
+fmt: install
+    cargo fmt --all
+    pnpm format
+
+# Install TypeScript dependencies exactly as locked.
+install:
+    pnpm install --frozen-lockfile
+
+# Rust: formatting.
+rust-fmt-check:
+    cargo fmt --all --check
+
+# Rust: clippy with every warning treated as an error.
+rust-lint:
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# Rust: tests.
+rust-test:
+    cargo test --workspace --locked
+
+# TypeScript: formatting.
+ts-fmt-check: install
+    pnpm format:check
+
+# TypeScript: lint.
+ts-lint: install
+    pnpm lint
+
+# TypeScript: strict type check.
+ts-typecheck: install
+    pnpm typecheck
+
+# TypeScript: tests.
+ts-test: install
+    pnpm test

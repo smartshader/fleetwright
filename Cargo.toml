@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/domain",
+    "crates/app",
+    "crates/server",
+    "plugins/forge-github",
+    "plugins/agent-claude",
+    "plugins/sandbox-ci",
+    "plugins/store-postgres",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Allowed dependency direction: see docs/architecture/01-layers.md and
+# docs/architecture/dependencies.toml. Every new entry needs a decision record.
+[workspace.dependencies]
+domain = { path = "crates/domain" }
+app = { path = "crates/app" }
+forge-github = { path = "plugins/forge-github" }
+agent-claude = { path = "plugins/agent-claude" }
+sandbox-ci = { path = "plugins/sandbox-ci" }
+store-postgres = { path = "plugins/store-postgres" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
