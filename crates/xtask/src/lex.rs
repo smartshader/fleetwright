@@ -8,17 +8,32 @@ pub enum Lang {
     Script,
 }
 
-/// `text` with every comment and the inside of every string and char literal
-/// replaced by spaces. Offsets and line breaks stay where they were.
-pub fn code(text: &str, lang: Lang) -> String {
-    split(text, lang).0
+/// A source text taken apart. Offsets and line breaks stay where they were.
+pub struct Lexed {
+    /// The text with comments and the insides of literals replaced by spaces.
+    pub code: String,
+    /// The text with only its comments replaced by spaces.
+    pub uncommented: String,
+    /// The text with everything but its comments replaced by spaces. Template
+    /// literals stay as well: a comment in a `${}` part of one is a comment.
+    pub comments: String,
+    /// Which bytes are inside a string, char, template or regex literal.
+    pub literal: Vec<bool>,
 }
 
-/// `text` as code, and `text` with only its comments replaced by spaces.
-pub fn split(text: &str, lang: Lang) -> (String, String) {
+/// `text` with every comment and the inside of every string and char literal
+/// replaced by spaces.
+pub fn code(text: &str, lang: Lang) -> String {
+    split(text, lang).code
+}
+
+pub fn split(text: &str, lang: Lang) -> Lexed {
     let bytes = text.as_bytes();
     let mut code = bytes.to_vec();
     let mut uncommented = bytes.to_vec();
+    let mut comments = bytes.to_vec();
+    blank(&mut comments);
+    let mut in_literal = vec![false; bytes.len()];
     let mut at = 0;
     while at < bytes.len() {
         let Some((from, to, next)) = literal(bytes, &code[..at], at, lang) else {
@@ -27,14 +42,24 @@ pub fn split(text: &str, lang: Lang) -> (String, String) {
         };
         let span = from..to.min(bytes.len());
         blank(&mut code[span.clone()]);
+        if from == at || bytes[at] == b'`' {
+            comments[span.clone()].copy_from_slice(&bytes[span.clone()]);
+        }
         // A comment is blanked from its first byte, a literal keeps its quotes.
         if from == at {
             blank(&mut uncommented[span]);
+        } else {
+            in_literal[span].fill(true);
         }
         at = next.max(at + 1);
     }
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-    (text(&code), text(&uncommented))
+    Lexed {
+        code: text(&code),
+        uncommented: text(&uncommented),
+        comments: text(&comments),
+        literal: in_literal,
+    }
 }
 
 fn blank(bytes: &mut [u8]) {
@@ -138,6 +163,22 @@ fn last_word(bytes: &[u8]) -> (&[u8], &[u8]) {
     (word, head)
 }
 
+/// Whether the name that `head` runs up to is a property, as in `list.with`.
+fn is_property(head: &[u8]) -> bool {
+    matches!(head.trim_ascii_end().last(), Some(b'.' | b'#'))
+}
+
+/// Whether `before` ends with the keyword of a statement head, as in `if (`
+/// or `for await (`. A method of that name, as in `list.with(`, is a call.
+fn opens_head(before: &[u8]) -> bool {
+    let (word, head) = last_word(before);
+    if word == b"await" && !is_property(head) {
+        let (word, head) = last_word(head);
+        return word == b"for" && !is_property(head);
+    }
+    BEFORE_HEAD.contains(&word) && !is_property(head)
+}
+
 /// What comes before the bracket that the `)` after `head` closes.
 fn before_group(head: &[u8]) -> &[u8] {
     let mut depth = 1usize;
@@ -158,7 +199,8 @@ fn before_group(head: &[u8]) -> &[u8] {
 /// it divides. The rule, by the last thing before the slash:
 /// - a name or number divides, except a keyword such as `return` that is not
 ///   a property;
-/// - `)` divides, except when it closes the head of `if`, `while`, `for` or `with`;
+/// - `)` divides, except when it closes the head of `if`, `while`, `for`,
+///   `for await` or `with`, and that word is not a method's name;
 /// - `]`, `}`, a closing quote and `<` (a closing tag) divide;
 /// - `++` and `--` divide, as does a `!` written straight after a value;
 /// - anything else, an operator or an opening bracket, is followed by a regex.
@@ -172,7 +214,7 @@ fn ends_value(before: &[u8]) -> bool {
         return false;
     };
     match last {
-        b')' => !BEFORE_HEAD.contains(&last_word(before_group(head)).0),
+        b')' => !opens_head(before_group(head)),
         b']' | b'}' | b'<' | b'\'' | b'"' | b'`' => true,
         b'+' | b'-' => head.last() == Some(&last),
         b'!' => head
@@ -180,7 +222,7 @@ fn ends_value(before: &[u8]) -> bool {
             .is_some_and(|b| in_name(*b) || matches!(b, b')' | b']')),
         _ if in_name(last) => {
             let (word, head) = last_word(before);
-            !BEFORE_REGEX.contains(&word) || head.last() == Some(&b'.')
+            !BEFORE_REGEX.contains(&word) || is_property(head)
         }
         _ => false,
     }
@@ -293,6 +335,30 @@ mod tests {
             ("a = (b)! / c / it", "a = (b)! / c / it"),
             ("a = o.return / 2 / it", "a = o.return / 2 / it"),
             ("a = `t` / 2 / it", "a = ` ` / 2 / it"),
+            (
+                "a = l.with(0, 1) / n + `a/b`; it",
+                "a = l.with(0, 1) / n + `   `; it",
+            ),
+            (
+                "a = l.for(0) / n + `a/b`; it",
+                "a = l.for(0) / n + `   `; it",
+            ),
+            (
+                "a = l\n  .if(0) / n + `a/b`; it",
+                "a = l\n  .if(0) / n + `   `; it",
+            ),
+            (
+                "a = l?.while(0) / n + `a/b`; it",
+                "a = l?.while(0) / n + `   `; it",
+            ),
+            (
+                "a = this.#with(0) / n + `a/b`; it",
+                "a = this.#with(0) / n + `   `; it",
+            ),
+            (
+                "a = await (b) / n + `a/b`; it",
+                "a = await (b) / n + `   `; it",
+            ),
             ("<Row a={x} /> it <br />", "<Row a={x} /> it <br />"),
             (
                 "{#if a}<p>it</p>{/if} {#each b as c}{/each}",
@@ -329,13 +395,15 @@ mod tests {
             );
             assert!(!code.contains('`'), "{text} -> {code}");
         }
+        let awaited = code("for await (const a of b) /`/.test(a);", Lang::Script);
+        assert_eq!(awaited, "for await (const a of b) / /.test(a);");
     }
 
     #[test]
     fn keeps_strings_when_only_comments_are_removed() {
-        let (code, uncommented) = split("f('a' /* b */, \"c\") // d", Lang::Script);
-        assert_eq!(code, "f(' '        , \" \")     ");
-        assert_eq!(uncommented, "f('a'        , \"c\")     ");
+        let lexed = split("f('a' /* b */, \"c\") // d", Lang::Script);
+        assert_eq!(lexed.code, "f(' '        , \" \")     ");
+        assert_eq!(lexed.uncommented, "f('a'        , \"c\")     ");
     }
 
     #[test]

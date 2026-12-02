@@ -51,20 +51,38 @@ fn new_suppressions(file: &FileDiff, approved: &[Approved]) -> Vec<String> {
     violations
 }
 
-fn new_skips(file: &FileDiff) -> Vec<String> {
-    let path = file.path.as_str();
-    if scan::is_rust(path) {
-        let (before, after) = (scan::ignored(&file.before), scan::ignored(&file.after));
-        let message = format!("{path}: skipped test: {after} ignored, {before} before");
-        return Vec::from_iter((after > before).then_some(message));
+/// Takes one `item` out of `pool`, if one is left.
+fn take(pool: &mut BTreeMap<String, usize>, item: &str) -> bool {
+    let left = pool.get_mut(item).filter(|left| **left > 0);
+    left.map(|left| *left -= 1).is_some()
+}
+
+/// Skips that are in the change's files now and were not there before. A
+/// skip is matched within its own file first. One in another file covers it
+/// only if the test that one was on has left its file, so a skipped test can
+/// move, but a skip taken off one test cannot stand in for a skip put on
+/// another test of the same name.
+fn new_skips(files: &[&FileDiff]) -> Vec<String> {
+    let mut moved = BTreeMap::new();
+    let mut new = Vec::new();
+    for file in files {
+        let path = file.path.as_str();
+        let mut before = scan::skipped(path, &file.before);
+        for (skip, _) in scan::skipped(path, &file.after) {
+            match before.iter().position(|(old, _)| *old == skip) {
+                Some(at) => drop(before.swap_remove(at)),
+                None => new.push((path, skip)),
+            }
+        }
+        for (skip, test) in before {
+            if !scan::has_test(path, &file.after, &test) {
+                *moved.entry(skip).or_default() += 1;
+            }
+        }
     }
-    let before = tally(scan::skips(&file.before));
-    let after = tally(scan::skips(&file.after));
-    let new = after
-        .iter()
-        .filter(|(skip, count)| **count > before.get(*skip).copied().unwrap_or(0));
-    new.map(|(skip, _)| format!("{path}: skipped test: `{skip}`"))
-        .collect()
+    new.retain(|(_, skip)| !take(&mut moved, skip));
+    let message = |(path, skip)| format!("{path}: skipped test: `{skip}`");
+    new.into_iter().map(message).collect()
 }
 
 /// Tests that were in the change's files before and are in none of them now.
@@ -76,9 +94,8 @@ fn removed_tests(files: &[&FileDiff]) -> Vec<String> {
     let mut violations = Vec::new();
     for file in files {
         for name in scan::tests(&file.path, &file.before) {
-            match now.get_mut(&name) {
-                Some(left) if *left > 0 => *left -= 1,
-                _ => violations.push(format!("{}: test removed: `{name}`", file.path)),
+            if !take(&mut now, &name) {
+                violations.push(format!("{}: test removed: `{name}`", file.path));
             }
         }
     }
@@ -106,8 +123,8 @@ pub fn check(files: &[FileDiff], approved: &[Approved]) -> Vec<String> {
     let mut violations = Vec::new();
     for file in &code {
         violations.extend(new_suppressions(file, approved));
-        violations.extend(new_skips(file));
     }
+    violations.extend(new_skips(&code));
     violations.extend(removed_tests(&code));
     let components: BTreeSet<String> = files
         .iter()
@@ -260,7 +277,7 @@ mod tests {
         let ignored = format!("{}\n{test}", attr("cfg_attr(all(), ignore)"));
         assert_eq!(
             check(&[file(A_RS, &test, &ignored)], &[]),
-            [format!("{A_RS}: skipped test: 1 ignored, 0 before")]
+            [format!("{A_RS}: skipped test: `one`")]
         );
     }
 
@@ -283,6 +300,78 @@ mod tests {
         assert_eq!(check(&skipped, &[]).len(), 3);
         let exits = [file("web/src/cli.ts", "", "process.exit(1);")];
         assert_eq!(check(&exits, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_skip_that_moves_with_its_file_is_not_a_new_skip() {
+        let ignored = format!("{}\n{}", attr("ignore"), rust_test("one"));
+        let skipped = "it.skip('x', f);\ntest.skipIf(ci)('y', f);\n";
+        let moved = |extra: &str| {
+            [
+                file(A_RS, &ignored, ""),
+                file("crates/app/src/b.rs", "", &format!("{ignored}{extra}")),
+                file("web/src/a.test.ts", skipped, ""),
+                file("web/src/lib/a.test.ts", "", &format!("{skipped}{extra}")),
+            ]
+        };
+        assert_eq!(check(&moved(""), &[]), Vec::<String>::new());
+        assert_eq!(
+            check(&moved("it.skip('x', f);\n"), &[]),
+            ["web/src/lib/a.test.ts: skipped test: `it.skip 'x'`"]
+        );
+    }
+
+    #[test]
+    fn a_skip_taken_off_a_test_does_not_cover_one_in_another_file() {
+        let ignored = format!("{}\n{}", attr("ignore"), rust_test("works"));
+        let files = [
+            file(A_RS, &ignored, &rust_test("works")),
+            file("crates/app/src/b.rs", &rust_test("works"), &ignored),
+            file("web/src/a.test.ts", "it.skip('x', f);\n", "it('x', f);\n"),
+            file("web/src/b.test.ts", "", "it.skip('x', g);\n"),
+        ];
+        assert_eq!(
+            check(&files, &[]),
+            [
+                "crates/app/src/b.rs: skipped test: `works`",
+                "web/src/b.test.ts: skipped test: `it.skip 'x'`",
+            ]
+        );
+        let moved = [
+            file(
+                A_RS,
+                &format!("{ignored}{}", rust_test("stays")),
+                &rust_test("stays"),
+            ),
+            file("crates/app/src/b.rs", "", &ignored),
+            file(
+                "web/src/a.test.ts",
+                "it.skip('x', f);\nit('y', f);\n",
+                "it('y', f);\n",
+            ),
+            file("web/src/b.test.ts", "", "it.skip('x', f);\n"),
+        ];
+        assert_eq!(check(&moved, &[]), Vec::<String>::new());
+        let (once, twice) = ("it.skip('x', f);\n", "it.skip('x', f);\nit.skip('x', f);\n");
+        let doubled = [file("web/src/a.test.ts", once, twice)];
+        assert_eq!(check(&doubled, &[]).len(), 1);
+    }
+
+    #[test]
+    fn moving_an_ignore_to_another_test_is_a_new_skip() {
+        let (one, two) = (rust_test("one"), rust_test("two"));
+        let ignore = attr("ignore = \"slow\"");
+        let before = format!("{ignore}\n{one}{two}");
+        let after = format!("{one}{ignore}\n{two}");
+        assert_eq!(
+            check(&[file(A_RS, &before, &after)], &[]),
+            [format!("{A_RS}: skipped test: `two`")]
+        );
+        let reordered = format!("{two}{ignore}\n{one}");
+        assert_eq!(
+            check(&[file(A_RS, &before, &reordered)], &[]),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
