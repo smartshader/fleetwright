@@ -9,11 +9,12 @@ const TEST_FNS: [&str; 3] = ["it", "test", "describe"];
 const SKIP_ALIASES: [&str; 3] = ["xit", "xtest", "xdescribe"];
 /// What may sit between a test function and its call. Anything else, as in
 /// `it.next()`, is not a test.
-const MODIFIERS: [&str; 10] = [
+const MODIFIERS: [&str; 11] = [
     "each",
     "for",
     "concurrent",
     "sequential",
+    "shuffle",
     "fails",
     "skip",
     "only",
@@ -22,6 +23,8 @@ const MODIFIERS: [&str; 10] = [
     "runIf",
 ];
 const SKIP_MODIFIERS: [&str; 5] = ["skip", "only", "todo", "skipIf", "runIf"];
+/// Skip modifiers that take a condition, which is part of what they skip.
+const CONDITIONAL: [&str; 2] = ["skipIf", "runIf"];
 
 /// A Rust attribute, with any `cfg_attr` wrapper removed.
 struct Attr {
@@ -35,6 +38,8 @@ struct Attr {
 struct Call {
     name: String,
     modifiers: Vec<String>,
+    /// The modifiers as written, with the condition of a `skipIf` or `runIf`.
+    chain: String,
     /// The first argument of the call, as written: the test's title.
     title: String,
 }
@@ -59,8 +64,15 @@ pub fn suppressions(path: &str, text: &str) -> Vec<String> {
 /// The tests in `text`: function names in Rust, titles elsewhere.
 pub fn tests(path: &str, text: &str) -> Vec<String> {
     if !is_rust(path) {
-        let calls = calls(text).into_iter();
-        let tests = calls.filter(|call| call.name == "it" || call.name == "test");
+        // Outside a test file `test(value)` is as likely a helper as a test,
+        // so there only a call with a literal title counts.
+        let anywhere = path.contains(".test.") || path.contains(".spec.");
+        let tests = calls(text).into_iter().filter(|call| {
+            let known = |m: &String| MODIFIERS.contains(&m.as_str());
+            (call.name == "it" || call.name == "test")
+                && call.modifiers.iter().all(known)
+                && (anywhere || call.title.starts_with(['\'', '"', '`']))
+        });
         return tests.map(|call| call.title).collect();
     }
     let code = lex::code(text, Lang::Rust);
@@ -89,43 +101,49 @@ pub fn skips(text: &str) -> Vec<String> {
         SKIP_ALIASES.contains(&call.name.as_str()) || call.modifiers.iter().any(skipping)
     });
     skips
-        .map(|call| {
-            let chain: String = call.modifiers.iter().map(|m| format!(".{m}")).collect();
-            format!("{}{chain} {}", call.name, call.title)
-        })
+        .map(|call| format!("{}{} {}", call.name, call.chain, call.title))
         .collect()
 }
 
-/// Every test call in `text`. Comments and strings are blanked first, so a
-/// call that is only written about is not one.
+/// Every test call in `text`. Comments, strings and regexes are blanked
+/// first, so a call that is only written about is not one.
 fn calls(text: &str) -> Vec<Call> {
     let code = lex::code(text, Lang::Script);
     let words = words(&code).into_iter();
     words
         .filter(|(name, _)| TEST_FNS.contains(name) || SKIP_ALIASES.contains(name))
-        .filter_map(|(name, rest)| call(text, &code, name, code.len() - rest.len()))
+        .filter_map(|(name, rest)| {
+            let at = code.len() - rest.len();
+            let declared = code[..at - name.len()].trim_end().ends_with("function");
+            call(text, &code, name, at).filter(|_| !declared)
+        })
         .collect()
 }
 
 /// Reads the chain after a test function's name at `at`, as in
-/// `.skip.each([1])('title', f)`. The last call in the chain takes the title.
+/// `.skip.each<Row>([1])('title', f)`. The last call in the chain takes the
+/// title. Unknown names are kept: `describe.shuffle.skip` still skips.
 fn call(text: &str, code: &str, name: &str, mut at: usize) -> Option<Call> {
-    let mut modifiers = Vec::new();
+    let mut modifiers: Vec<String> = Vec::new();
+    let mut chain = String::new();
     let mut title = None;
+    let mut condition_next = false;
     loop {
         let rest = &code[at..];
-        // Prettier breaks a long chain before a dot, never before a bracket.
-        let dotted = rest.trim_start().strip_prefix('.');
-        if let Some(after) = dotted {
-            let len = after.find(|c| !is_ident(c)).unwrap_or(after.len());
-            if !MODIFIERS.contains(&&after[..len]) {
-                return None;
-            }
-            modifiers.push(after[..len].to_owned());
-            at = code.len() - after.len() + len;
+        if let Some((modifier, len)) = link(rest) {
+            chain.push('.');
+            chain.push_str(modifier);
+            modifiers.push(modifier.to_owned());
+            condition_next = CONDITIONAL.contains(&modifier);
+            at += len;
+        } else if let Some(len) = type_arguments(rest) {
+            at += len;
         } else if rest.starts_with('(') {
             let close = at + 1 + closing(&code[at + 1..], ')')?;
             let first = closing(&code[at + 1..close], ',').map_or(close, |comma| at + 1 + comma);
+            if std::mem::take(&mut condition_next) {
+                chain.extend(text[at..=close].split_whitespace());
+            }
             title = Some(text[at + 1..first].trim().to_owned());
             at = close + 1;
         } else if let Some(table) = rest.strip_prefix('`') {
@@ -137,8 +155,39 @@ fn call(text: &str, code: &str, name: &str, mut at: usize) -> Option<Call> {
     Some(Call {
         name: name.to_owned(),
         modifiers,
+        chain,
         title: title?,
     })
+}
+
+/// A `.name` link at the start of `rest`: the name and how much was read.
+/// Prettier breaks a long chain before a dot, never before a bracket.
+fn link(rest: &str) -> Option<(&str, usize)> {
+    let after = rest.trim_start().strip_prefix('.')?;
+    let len = after.find(|c| !is_ident(c)).unwrap_or(after.len());
+    (len > 0).then(|| (&after[..len], rest.len() - after.len() + len))
+}
+
+/// The length of the type arguments at the start of `rest`, as in `<Row>(`.
+fn type_arguments(rest: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut previous = ' ';
+    for (at, c) in rest.char_indices() {
+        match c {
+            '<' => depth += 1,
+            // The `>` of an arrow in a function type closes nothing.
+            '>' if previous != '=' => depth = depth.saturating_sub(1),
+            ';' => return None,
+            _ if depth == 0 => return None,
+            _ => {}
+        }
+        if depth == 0 {
+            let len = at + 1;
+            return rest[len..].starts_with(['(', '`']).then_some(len);
+        }
+        previous = c;
+    }
+    None
 }
 
 fn is_ident(c: char) -> bool {
@@ -344,9 +393,12 @@ pub mod tests {
                     it.each([\n  [1, 2],\n])('adds %i', (a, b) => {});\n\
                     it.concurrent\n  .skipIf(ci)(`slow`, f);\ntest(name, f);\n";
         assert_eq!(
-            tests("a.ts", text),
+            tests("a.test.ts", text),
             ["\"validates_permissions\"", "'adds %i'", "`slow`", "name"]
         );
+        let forms = "it.each`\n  a | b\n  ${1} | ${2}\n`('table', f);\ntest.for<Row>(rows)('typed', f);\n\
+                     it.each<[n: number, f: (x: number) => void]>(rows)('arrow', f);\n";
+        assert_eq!(tests("a.ts", forms), ["'table'", "'typed'", "'arrow'"]);
         assert_eq!(
             tests("a.ts", "it('x', async () => { expect(1).toBe(1); });"),
             ["'x'"]
@@ -361,9 +413,15 @@ pub mod tests {
             "const it = 3;",
             "// it('x', f)",
             "s = \"it('x', f)\";",
+            "export function test(value: string) {}",
+            "if (test(value)) {}",
+            "const ok = /it('x', f)/.test(s);",
+            "if (it < 3 && n > (2)) {}",
         ] {
             assert!(tests("a.ts", line).is_empty(), "{line}");
         }
+        let helper = "function test(value: string) {}\nfunction it<T>(value: T) {}\nit.next();\n";
+        assert!(tests("a.test.ts", helper).is_empty());
     }
 
     #[test]
@@ -378,6 +436,8 @@ pub mod tests {
             "// it.skip('x', f)",
             "/* describe.only('x', f) */",
             "<!-- test.todo('x') -->",
+            "const pattern = /it.skip(foo)/;",
+            "function xit(value) {}",
         ] {
             assert!(skips(line).is_empty(), "{line}");
         }
@@ -396,9 +456,31 @@ pub mod tests {
             "it.runIf(false)('x', f)",
             "  it.concurrent.skip('x', f)",
             "it.skip(\n  'x',\n  f,\n)",
+            "xtest('x', f)",
+            "describe.skip('x', f)",
+            "it.only('x', f)",
+            "test.skip.each`\n  a\n  ${1}\n`('x', f)",
+            "describe.shuffle.only('x', f)",
+            "describe.shuffle.skip('x', f)",
+            "test.describe.skip('x', f)",
+            "it.skip<Ctx>('x', f)",
+            "it.skip.each<Row>(rows)('x', f)",
+            "it.each<Row>(rows).skip('x', f)",
+            "u.replace(/\\/*$/, ''); it.only('x', f) /* c */",
+            "const re = /^https:\\/\\//; it.only('x', f)",
+            "const tick = /`/g; it.only('x', f); const t = `y`;",
         ] {
             assert_eq!(skips(line).len(), 1, "{line}");
         }
         assert_eq!(skips("it.skip.each([1])('x', f)"), ["it.skip.each 'x'"]);
+    }
+
+    #[test]
+    fn a_skip_condition_is_part_of_the_skip() {
+        assert_eq!(skips("it.runIf(isCI)('x', f)"), ["it.runIf(isCI) 'x'"]);
+        assert_eq!(
+            skips("test.skipIf(\n  os === 'win',\n)('x', f)"),
+            ["test.skipIf(os==='win',) 'x'"]
+        );
     }
 }

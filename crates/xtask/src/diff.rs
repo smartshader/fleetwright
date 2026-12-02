@@ -293,6 +293,40 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_skip_condition_is_a_new_skip() {
+        let path = "web/src/a.test.ts";
+        let files = [file(
+            path,
+            "it.runIf(isCI)('x', f);\n",
+            "it.runIf(false)('x', f);\n",
+        )];
+        assert_eq!(
+            check(&files, &[]),
+            [format!("{path}: skipped test: `it.runIf(false) 'x'`")]
+        );
+    }
+
+    #[test]
+    fn a_regex_hides_neither_a_skip_nor_a_test() {
+        let path = "web/src/a.test.ts";
+        let test = "it('x', f);\n";
+        let cleaned = format!("const u = s.replace(/\\/*$/, '');\n{test}");
+        assert_eq!(
+            check(&[file(path, test, &cleaned)], &[]),
+            Vec::<String>::new()
+        );
+        let only = format!("{cleaned}it.only('y', f);\n");
+        assert_eq!(check(&[file(path, &cleaned, &only)], &[]).len(), 1);
+    }
+
+    #[test]
+    fn removing_a_helper_named_like_a_test_function_passes() {
+        let helper = "export function test(value: string) {}\nif (test(input)) {}\n";
+        let files = [file("web/src/validate.ts", helper, "")];
+        assert_eq!(check(&files, &[]), Vec::<String>::new());
+    }
+
+    #[test]
     fn a_wrapped_script_test_is_not_replaced_by_another() {
         let wrapped = |title: &str| format!("test(\n  \"{title}\",\n  () => {{}},\n);\n");
         let path = "web/src/a.test.ts";

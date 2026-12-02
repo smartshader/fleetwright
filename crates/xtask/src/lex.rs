@@ -15,7 +15,7 @@ pub fn code(text: &str, lang: Lang) -> String {
     let mut out = bytes.to_vec();
     let mut at = 0;
     while at < bytes.len() {
-        let Some((from, to, next)) = literal(bytes, at, lang) else {
+        let Some((from, to, next)) = literal(bytes, &out[..at], at, lang) else {
             at += 1;
             continue;
         };
@@ -29,8 +29,9 @@ pub fn code(text: &str, lang: Lang) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The comment or literal starting at `at`: the span to blank, and where to go on.
-fn literal(bytes: &[u8], at: usize, lang: Lang) -> Option<(usize, usize, usize)> {
+/// The comment or literal starting at `at`: the span to blank, and where to
+/// go on. `seen` is the blanked text before it.
+fn literal(bytes: &[u8], seen: &[u8], at: usize, lang: Lang) -> Option<(usize, usize, usize)> {
     let rest = &bytes[at..];
     if rest.starts_with(b"//") {
         let end = find(bytes, at, b"\n");
@@ -50,6 +51,7 @@ fn literal(bytes: &[u8], at: usize, lang: Lang) -> Option<(usize, usize, usize)>
             let close = quoted_end(bytes, at + 1, quote, one_line);
             Some((at + 1, close, close + 1))
         }
+        (b'/', Lang::Script) => regex(bytes, seen, at),
         (b'\'', Lang::Rust) => char_literal(bytes, at),
         (b'r', Lang::Rust) => raw_string(bytes, at),
         _ => None,
@@ -99,6 +101,49 @@ fn quoted_end(bytes: &[u8], from: usize, quote: u8, one_line: bool) -> usize {
     bytes.len()
 }
 
+/// Words a regex can follow; after any other name a slash divides.
+const BEFORE_REGEX: [&[u8]; 13] = [
+    b"return", b"typeof", b"case", b"in", b"of", b"delete", b"void", b"throw", b"new", b"else",
+    b"do", b"yield", b"await",
+];
+
+fn in_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
+}
+
+/// A regex literal whose opening slash is at `at`, or nothing if the slash
+/// divides. Read whole, so a `//`, `/*`, quote or backtick inside one does
+/// not start a comment or a string.
+fn regex(bytes: &[u8], seen: &[u8], at: usize) -> Option<(usize, usize, usize)> {
+    let before = seen.trim_ascii_end();
+    let opens = match before.last() {
+        None => true,
+        Some(last) if in_name(*last) => {
+            let word = before
+                .iter()
+                .rposition(|b| !in_name(*b))
+                .map_or(0, |at| at + 1);
+            BEFORE_REGEX.contains(&&before[word..])
+        }
+        // A value or a closing tag ends here, so the slash is not a regex.
+        Some(last) => !b")]}<'\"`".contains(last),
+    };
+    let mut in_class = false;
+    let mut end = at + 1;
+    while opens && end < bytes.len() {
+        match bytes[end] {
+            b'\\' => end += 1,
+            b'\n' => return None,
+            b'[' => in_class = true,
+            b']' => in_class = false,
+            b'/' if !in_class => return Some((at + 1, end, end + 1)),
+            _ => {}
+        }
+        end += 1;
+    }
+    None
+}
+
 /// A Rust char literal at `at`, or nothing if the quote starts a lifetime.
 fn char_literal(bytes: &[u8], at: usize) -> Option<(usize, usize, usize)> {
     let close = match *bytes.get(at + 1)? {
@@ -113,7 +158,6 @@ fn char_literal(bytes: &[u8], at: usize) -> Option<(usize, usize, usize)> {
 
 /// A Rust raw string whose `r` is at `at`.
 fn raw_string(bytes: &[u8], at: usize) -> Option<(usize, usize, usize)> {
-    let in_name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
     let before = at.checked_sub(1).map(|at| bytes[at]);
     let hashes = bytes[at + 1..].iter().take_while(|b| **b == b'#').count();
     let open = at + 1 + hashes;
@@ -142,6 +186,22 @@ mod tests {
         let text = "a // x\nb /* y */ 'it\\'s' \"d\" `t\n${u}` <!-- h --> c";
         let want = "a     \nb         '     ' \" \" ` \n    `            c";
         assert_eq!(code(text, Lang::Script), want);
+    }
+
+    #[test]
+    fn reads_a_regex_whole_and_leaves_division_alone() {
+        for (text, want) in [
+            ("u.replace(/\\/*$/, '') it", "u.replace(/    /, '') it"),
+            ("x = /^https:\\/\\// it", "x = /           / it"),
+            ("x = /`/g; it", "x = / /g; it"),
+            ("x = /[/*]/; it", "x = /    /; it"),
+            ("return /'/; it", "return / /; it"),
+            ("p = /it.skip(foo)/;", "p = /            /;"),
+            ("a / b / c; n) / 2 / it", "a / b / c; n) / 2 / it"),
+            ("'s' / 2 / it; </p> it </p>", "' ' / 2 / it; </p> it </p>"),
+        ] {
+            assert_eq!(code(text, Lang::Script), want);
+        }
     }
 
     #[test]

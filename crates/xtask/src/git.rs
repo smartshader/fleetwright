@@ -250,6 +250,13 @@ mod tests {
     }
 
     #[test]
+    fn collects_untracked_paths_git_would_quote() {
+        let repo = Repo::new(&[]);
+        repo.write("web/src/a\tb \"c\".ts", "fresh\n");
+        assert_eq!(paths(&repo), ["web/src/a\tb \"c\".ts"]);
+    }
+
+    #[test]
     fn collects_plain_paths_whatever_prefix_git_is_configured_with() {
         for setting in ["diff.mnemonicPrefix", "diff.noprefix"] {
             let repo = Repo::new(&[("web/src/a.ts", "old\n")]);
