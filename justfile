@@ -6,8 +6,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Run every local check: format, lint, type check and tests for both stacks.
 default: check
 
-# Format, lint and test the Rust and TypeScript stacks.
-check: rust-fmt-check rust-lint rust-test ts-fmt-check ts-lint ts-typecheck ts-test
+# Repository checks, then format, lint and test the Rust and TypeScript stacks.
+check: xtask rust-fmt-check rust-lint rust-test ts-fmt-check ts-lint ts-typecheck ts-test
 
 # Rewrite files to the expected formatting in both stacks.
 fmt: install
@@ -17,6 +17,12 @@ fmt: install
 # Install TypeScript dependencies exactly as locked.
 install:
     pnpm install --frozen-lockfile
+
+# Repository checks in crates/xtask: dependency allowlist and decision records.
+# See docs/architecture/decisions/0009-build-tooling.md.
+xtask:
+    cargo xtask deps
+    cargo xtask records
 
 # Rust: formatting.
 rust-fmt-check:

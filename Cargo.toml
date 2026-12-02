@@ -4,6 +4,7 @@ members = [
     "crates/domain",
     "crates/app",
     "crates/server",
+    "crates/xtask",
     "plugins/forge-github",
     "plugins/agent-claude",
     "plugins/sandbox-ci",
