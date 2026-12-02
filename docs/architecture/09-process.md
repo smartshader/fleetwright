@@ -51,7 +51,10 @@ first, up to the limit on tasks in progress.
 ## Who does the work
 
 Until the product works on its own repository (#16), two Orca bots on the
-owner's machine stand in for it. Both act with the owner's GitHub identity.
+owner's machine stand in for it. `foreman` acts with the owner's GitHub
+identity. `marshal` posts a review as the `orca-bots` GitHub app when a pull
+request event wakes it; what it does with `gh`, such as setting a label, goes
+out as the owner.
 See [decision 0011](decisions/0011-orca-bots-and-merge-gate.md).
 
 | Bot | Job |

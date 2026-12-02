@@ -20,7 +20,9 @@ change needs its own record.
 ## Decision
 
 **Two bots stand in for the product until it works on its own repository
-(#16).** Both act with the owner's GitHub identity.
+(#16).** `foreman` acts with the owner's GitHub identity. `marshal` posts a
+review as the `orca-bots` GitHub app when a pull request event wakes it; what
+it does with `gh`, such as setting a label, goes out as the owner.
 
 | Bot | Job |
 |---|---|
@@ -51,8 +53,8 @@ run stopping the line.
 
 **Branch protection on `main`** requires a pull request and a passing `check`
 status, for administrators too, and blocks force pushes. It requires no
-approving review: the bots open pull requests as the owner, and GitHub does not
-let an author approve their own pull request.
+approving review: `foreman` opens pull requests as the owner, and GitHub does
+not let an author approve their own pull request.
 
 **The owner is accountable for every merge,** including the ones a bot makes.
 The owner chose this process, can stop it by pausing either bot, and reverts a
