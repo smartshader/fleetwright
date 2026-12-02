@@ -1,3 +1,6 @@
 # `unwrap` and `expect` are denied by the workspace lints; tests are exempt.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+# Function size and complexity limits. See 08-enforcement.md, "Shortcuts".
+too-many-lines-threshold = 80
+cognitive-complexity-threshold = 15

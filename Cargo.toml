@@ -33,3 +33,12 @@ missing_docs = "warn"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+# Placeholders and debugging leftovers. See 08-enforcement.md, "Shortcuts".
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# A suppression must say why. See 08-enforcement.md, "Shortcuts".
+allow_attributes_without_reason = "deny"
+# Function size and complexity limits; thresholds live in clippy.toml.
+too_many_lines = "deny"
+cognitive_complexity = "deny"
