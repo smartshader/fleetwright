@@ -23,7 +23,9 @@ pub struct Dep {
 }
 
 /// The dependencies of a Cargo manifest, including workspace and target tables.
-pub fn cargo_deps(manifest: &Table) -> Vec<Dep> {
+/// `inherited` is the root `[workspace.dependencies]` table: an entry with
+/// `workspace = true` is the crate that table names, renames included.
+pub fn cargo_deps<'a>(manifest: &'a Table, inherited: &'a Table) -> Vec<Dep> {
     let mut deps = Vec::new();
     let mut tables = vec![manifest];
     tables.extend(manifest.get("workspace").and_then(Value::as_table));
@@ -45,7 +47,10 @@ pub fn cargo_deps(manifest: &Table) -> Vec<Dep> {
                 .into_iter()
                 .flatten()
             {
-                let name = spec.get("package").and_then(Value::as_str).unwrap_or(name);
+                let package = |spec: &'a Value| spec.get("package").and_then(Value::as_str);
+                let inherits = spec.get("workspace").and_then(Value::as_bool) == Some(true);
+                let shared = inherited.get(name).filter(|_| inherits);
+                let name = package(spec).or(shared.and_then(package)).unwrap_or(name);
                 deps.push(Dep {
                     name: name.to_owned(),
                     kind,
@@ -66,14 +71,26 @@ pub fn npm_deps(manifest: &Json) -> Vec<Dep> {
     ];
     let mut deps = Vec::new();
     for (key, kind) in tables {
-        for name in manifest.get(key).map(Json::keys).unwrap_or_default() {
+        let table = manifest.get(key);
+        for name in table.map(Json::keys).unwrap_or_default() {
+            let target = match table.and_then(|t| t.get(name)) {
+                Some(Json::String(spec)) => alias_target(spec),
+                _ => None,
+            };
             deps.push(Dep {
-                name: name.to_owned(),
+                name: target.unwrap_or(name).to_owned(),
                 kind,
             });
         }
     }
     deps
+}
+
+/// The package an `npm:` alias installs, as in `npm:left-pad@1` or `npm:@scope/name@1`.
+fn alias_target(spec: &str) -> Option<&str> {
+    let target = spec.strip_prefix("npm:")?;
+    let version = target.char_indices().skip(1).find(|(_, c)| *c == '@');
+    Some(&target[..version.map_or(target.len(), |(at, _)| at)])
 }
 
 fn listed(entry: &Table, list: &str, name: &str) -> bool {
@@ -170,6 +187,7 @@ pub fn run(root: &Path) -> Result<Vec<String>> {
     let members: Vec<String> = manifests.iter().filter_map(package_name).collect();
     let empty = Table::new();
     let forbidden = section(&allow, &["forbidden"]).unwrap_or(&empty);
+    let inherited = section(&workspace, &["workspace", "dependencies"]).unwrap_or(&empty);
     let mut violations = Vec::new();
     for (path, manifest) in paths.iter().zip(&manifests) {
         let entry = path
@@ -178,7 +196,7 @@ pub fn run(root: &Path) -> Result<Vec<String>> {
         match entry {
             Some(entry) => violations.extend(check_crate(
                 path,
-                &cargo_deps(manifest),
+                &cargo_deps(manifest, inherited),
                 entry,
                 forbidden,
                 &members,
@@ -241,8 +259,12 @@ mod tests {
     "#;
 
     fn crate_violations(manifest: &str) -> Vec<String> {
+        inheriting_crate_violations(manifest, "")
+    }
+
+    fn inheriting_crate_violations(manifest: &str, inherited: &str) -> Vec<String> {
         let allow = table(ALLOW);
-        let deps = cargo_deps(&table(manifest));
+        let deps = cargo_deps(&table(manifest), &table(inherited));
         let members = ["domain".to_owned(), "app".to_owned()];
         check_crate(
             "crates/app",
@@ -274,6 +296,69 @@ mod tests {
                 "{expected}"
             );
         }
+    }
+
+    #[test]
+    fn a_workspace_rename_does_not_hide_the_real_crate() {
+        let violations = inheriting_crate_violations(
+            "[dependencies]\nserde.workspace = true\n",
+            "serde = { package = \"sqlx\", version = \"1\" }\n",
+        );
+        assert_eq!(
+            violations,
+            [
+                "crates/app: `sqlx` is not on its external allowlist",
+                "crates/app: `sqlx` is forbidden here"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_npm_alias_is_checked_by_its_target() {
+        let allow = table(ALLOW);
+        let entry = section(&allow, &["npm", "ui"]).unwrap();
+        let aliased = json::parse(
+            r#"{"dependencies": {"ai": "npm:left-pad@1"}, "devDependencies": {"svelte": "npm:@evil/pkg@2", "x": "npm:svelte"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            check_package("ui", &npm_deps(&aliased), entry),
+            [
+                "ui: npm package `left-pad` is not on its allowlist",
+                "ui: npm package `@evil/pkg` is not on its allowlist"
+            ]
+        );
+    }
+
+    #[test]
+    fn run_reads_crate_and_package_manifests() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let file = dir.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        write("docs/architecture/dependencies.toml", ALLOW);
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/app\"]\n[workspace.dependencies]\nserde = { package = \"sqlx\" }\n",
+        );
+        write(
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"app\"\n[dependencies]\nserde.workspace = true\n",
+        );
+        write(
+            "packages/ui/package.json",
+            r#"{"dependencies": {"left-pad": "1"}}"#,
+        );
+        assert_eq!(
+            run(dir.path()).unwrap(),
+            [
+                "crates/app: `sqlx` is not on its external allowlist",
+                "crates/app: `sqlx` is forbidden here",
+                "ui: npm package `left-pad` is not on its allowlist"
+            ]
+        );
     }
 
     #[test]

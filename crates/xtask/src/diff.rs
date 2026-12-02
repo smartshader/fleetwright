@@ -2,66 +2,84 @@
 //! one component, and the size cap, all against `main`.
 
 use crate::git::{Change, FileDiff};
-use crate::read_toml;
-use anyhow::Result;
-use std::collections::BTreeSet;
+use crate::{read_toml, scan};
+use anyhow::{Context as _, Result};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use toml::Value;
+use toml::{Table, Value};
 
 /// Changed lines allowed in one pull request, lock and generated files excluded.
 pub const SIZE_CAP: usize = 600;
 
 /// Source files the suppression and test rules look at.
-const CODE: [&str; 6] = [".rs", ".ts", ".js", ".svelte", ".tsx", ".jsx"];
-
-/// Markers are split so this file does not trip its own check.
-const SUPPRESSIONS: [&str; 9] = [
-    concat!("#[al", "low("),
-    concat!("#![al", "low("),
-    concat!("#[ex", "pect("),
-    concat!("#![ex", "pect("),
-    concat!("@ts-ig", "nore"),
-    concat!("@ts-expect", "-error"),
-    concat!("@ts-no", "check"),
-    concat!("eslint-dis", "able"),
-    concat!("svelte-ig", "nore"),
-];
-const TS_SKIPS: [&str; 5] = [
-    concat!(".sk", "ip("),
-    concat!(".on", "ly("),
-    concat!(".to", "do("),
-    concat!("xi", "t("),
-    concat!("xdes", "cribe("),
+const CODE: [&str; 10] = [
+    ".rs", ".ts", ".js", ".svelte", ".tsx", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
 ];
 
-/// An approved suppression: the file and the rule it names.
+/// An approved suppression: the file and the one rule it names. Each entry
+/// covers a single occurrence of that rule in that file.
+#[derive(Debug)]
 pub struct Approved {
     pub file: String,
     pub rule: String,
 }
 
-fn is_rust(path: &str) -> bool {
-    path.ends_with(".rs")
+fn tally(items: Vec<String>) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for item in items {
+        *counts.entry(item).or_default() += 1;
+    }
+    counts
 }
 
-fn is_test(path: &str, line: &str) -> bool {
-    let line = line.trim_start();
-    if is_rust(path) {
-        line.starts_with(concat!("#[te", "st]"))
-            || (line.starts_with("#[") && line.contains(concat!("::te", "st")))
-    } else {
-        ["it", "test"]
+/// Rules a file suppresses more often than before and than the approved list covers.
+fn new_suppressions(file: &FileDiff, approved: &[Approved]) -> Vec<String> {
+    let path = file.path.as_str();
+    let before = tally(scan::suppressions(path, &file.before));
+    let mut violations = Vec::new();
+    for (rule, count) in tally(scan::suppressions(path, &file.after)) {
+        let covered = approved
             .iter()
-            .any(|f| line.starts_with(&format!("{f}(")) || line.starts_with(&format!("{f}.each")))
+            .filter(|a| a.file == path && a.rule == rule)
+            .count();
+        if count > before.get(&rule).copied().unwrap_or(0) && count > covered {
+            violations.push(format!(
+                "{path}: new lint suppression not in approved-suppressions.toml: `{rule}`"
+            ));
+        }
     }
+    violations
 }
 
-fn is_skip(path: &str, line: &str) -> bool {
-    let line = line.trim_start();
-    if is_rust(path) {
-        return line.starts_with(concat!("#[ig", "nore"));
+fn new_skips(file: &FileDiff) -> Vec<String> {
+    let path = file.path.as_str();
+    if scan::is_rust(path) {
+        let (before, after) = (scan::ignored(&file.before), scan::ignored(&file.after));
+        let message = format!("{path}: skipped test: {after} ignored, {before} before");
+        return Vec::from_iter((after > before).then_some(message));
     }
-    TS_SKIPS.iter().any(|marker| line.contains(marker))
+    let skipped = file.added.iter().filter(|line| scan::skips_test(line));
+    skipped
+        .map(|line| format!("{path}: skipped test: `{}`", line.trim()))
+        .collect()
+}
+
+/// Tests that were in the change's files before and are in none of them now.
+/// Matching by name across the whole change lets a test move between files,
+/// but an unrelated new test cannot stand in for a removed one.
+fn removed_tests(files: &[&FileDiff]) -> Vec<String> {
+    let now = files.iter().flat_map(|f| scan::tests(&f.path, &f.after));
+    let mut now = tally(now.collect());
+    let mut violations = Vec::new();
+    for file in files {
+        for name in scan::tests(&file.path, &file.before) {
+            match now.get_mut(&name) {
+                Some(left) if *left > 0 => *left -= 1,
+                _ => violations.push(format!("{}: test removed: `{name}`", file.path)),
+            }
+        }
+    }
+    violations
 }
 
 /// The component a path belongs to; `None` for docs and repository-wide files.
@@ -78,37 +96,16 @@ pub fn component(path: &str) -> Option<String> {
 
 /// Checks a change. Returns one message per violation.
 pub fn check(files: &[FileDiff], approved: &[Approved]) -> Vec<String> {
-    let mut violations = Vec::new();
-    let (mut tests_added, mut tests_removed) = (0, 0);
-    for file in files
+    let code: Vec<&FileDiff> = files
         .iter()
         .filter(|f| CODE.iter().any(|ext| f.path.ends_with(ext)))
-    {
-        let path = file.path.as_str();
-        for line in &file.added {
-            let suppressed = SUPPRESSIONS.iter().any(|marker| line.contains(marker));
-            if suppressed
-                && !approved
-                    .iter()
-                    .any(|a| a.file == path && line.contains(&a.rule))
-            {
-                violations.push(format!(
-                    "{path}: new lint suppression not in approved-suppressions.toml: `{}`",
-                    line.trim()
-                ));
-            }
-            if is_skip(path, line) {
-                violations.push(format!("{path}: skipped test: `{}`", line.trim()));
-            }
-        }
-        tests_added += file.added.iter().filter(|l| is_test(path, l)).count();
-        tests_removed += file.removed.iter().filter(|l| is_test(path, l)).count();
+        .collect();
+    let mut violations = Vec::new();
+    for file in &code {
+        violations.extend(new_suppressions(file, approved));
+        violations.extend(new_skips(file));
     }
-    if tests_removed > tests_added {
-        violations.push(format!(
-            "{tests_removed} tests removed but only {tests_added} added"
-        ));
-    }
+    violations.extend(removed_tests(&code));
     let components: BTreeSet<String> = files
         .iter()
         .filter_map(|f| component(&f.path))
@@ -132,57 +129,81 @@ pub fn check(files: &[FileDiff], approved: &[Approved]) -> Vec<String> {
     violations
 }
 
-/// Runs the check over `change` in the repository at `root`.
-pub fn run(root: &Path, change: &Change) -> Result<Vec<String>> {
-    let list = read_toml(&root.join("docs/architecture/approved-suppressions.toml"))?;
+/// Reads the approved list. An entry without a file or a rule is an error:
+/// read as empty, it would match every suppression.
+fn approvals(list: &Table) -> Result<Vec<Approved>> {
     let entries = list
         .get("suppression")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let text = |entry: &Value, key: &str| {
-        entry
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let approved: Vec<Approved> = entries
-        .iter()
-        .map(|e| Approved {
-            file: text(e, "file"),
-            rule: text(e, "rule"),
-        })
-        .collect();
-    Ok(check(&change.files, &approved))
+    let mut approved = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let text = |key: &str| {
+            let value = entry.get(key).and_then(Value::as_str).map(str::trim);
+            value
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .with_context(|| {
+                    let number = index + 1;
+                    format!("approved-suppressions.toml: entry {number} needs a non-empty `{key}`")
+                })
+        };
+        approved.push(Approved {
+            file: text("file")?,
+            rule: text("rule")?,
+        });
+    }
+    Ok(approved)
+}
+
+/// Runs the check over `change` in the repository at `root`.
+pub fn run(root: &Path, change: &Change) -> Result<Vec<String>> {
+    let list = read_toml(&root.join("docs/architecture/approved-suppressions.toml"))?;
+    Ok(check(&change.files, &approvals(&list)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scan::tests::attr;
+    use crate::testrepo::{APPROVED, Repo};
 
-    fn file(path: &str, added: &[&str], removed: &[&str]) -> FileDiff {
-        let lines = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect();
+    fn file(path: &str, before: &str, after: &str) -> FileDiff {
         FileDiff {
             path: path.to_owned(),
-            added: lines(added),
-            removed: lines(removed),
+            added: after.lines().map(str::to_owned).collect(),
+            before: before.to_owned(),
+            after: after.to_owned(),
             ..FileDiff::default()
         }
     }
 
+    fn approved(file: &str, rule: &str) -> Approved {
+        Approved {
+            file: file.to_owned(),
+            rule: rule.to_owned(),
+        }
+    }
+
+    fn rust_test(name: &str) -> String {
+        format!("{}\nfn {name}() {{}}\n", attr("test"))
+    }
+
+    const A_RS: &str = "crates/app/src/a.rs";
+
     #[test]
     fn a_clean_change_passes() {
-        let test_attr = concat!("#[te", "st]");
+        let kept = attr("allow(dead_code, reason = \"x\")");
         let files = [
             file(
                 "crates/domain/src/run.rs",
-                &["fn a() {}", test_attr, "x.iter().skip(1)"],
-                &[test_attr],
+                &format!("{kept}\n{}", rust_test("one")),
+                &format!("{kept}\nfn a() {{}}\n{}", rust_test("one")),
             ),
-            file("crates/app/src/lib.rs", &["pub fn b() {}"], &[]),
-            file("docs/notes.md", &[concat!("#[al", "low(x)]")], &[]),
-            file("Cargo.toml", &["[workspace]"], &[]),
+            file(A_RS, "", "pub fn b() { x.iter().skip(1); }"),
+            file("docs/notes.md", "", &attr("allow(x)")),
+            file("Cargo.toml", "", "[workspace]"),
         ];
         assert_eq!(check(&files, &[]), Vec::<String>::new());
         assert!(check(&[], &[]).is_empty());
@@ -190,43 +211,106 @@ mod tests {
 
     #[test]
     fn suppressions_need_approval() {
-        let line = concat!("#[al", "low(clippy::too_many_lines, reason = \"x\")]");
+        let line = attr("allow(clippy::too_many_lines, reason = \"x\")");
         let files = [
-            file("crates/app/src/a.rs", &[line], &[]),
-            file("web/src/a.ts", &[concat!("// @ts-ig", "nore")], &[]),
+            file(A_RS, "", &line),
+            file("web/src/a.ts", "", "// @ts-ignore"),
         ];
         assert_eq!(check(&files, &[]).len(), 2);
-        let approved = [Approved {
-            file: "crates/app/src/a.rs".into(),
-            rule: "clippy::too_many_lines".into(),
-        }];
-        assert_eq!(check(&files[..1], &approved), Vec::<String>::new());
+        let list = [approved(A_RS, "clippy::too_many_lines")];
+        assert_eq!(check(&files[..1], &list), Vec::<String>::new());
     }
 
     #[test]
-    fn removed_and_skipped_tests_fail() {
-        let removed = [file(
-            "crates/app/src/a.rs",
-            &[],
-            &[concat!("    #[tokio::te", "st]")],
-        )];
-        assert_eq!(check(&removed, &[]), ["1 tests removed but only 0 added"]);
+    fn an_approval_covers_one_rule_once() {
+        let list = [approved(A_RS, "dead_code")];
+        let two_rules = attr("allow(dead_code, clippy::unwrap_used, reason = \"x\")");
+        assert_eq!(
+            check(&[file(A_RS, "", &two_rules)], &list),
+            [format!(
+                "{A_RS}: new lint suppression not in approved-suppressions.toml: `clippy::unwrap_used`"
+            )]
+        );
+        let one = attr("allow(dead_code, reason = \"x\")");
+        let twice = format!("{one}\nfn a() {{}}\n{one}\nfn b() {{}}\n");
+        assert_eq!(check(&[file(A_RS, "", &twice)], &list).len(), 1);
+        assert_eq!(check(&[file(A_RS, &one, &twice)], &list).len(), 1);
+    }
+
+    #[test]
+    fn a_suppression_spread_over_lines_is_read_whole() {
+        let list = [approved(A_RS, "dead_code")];
+        let short = attr("allow(\n    dead_code,\n    reason = \"x\"\n)");
+        assert_eq!(
+            check(&[file(A_RS, "", &short)], &list),
+            Vec::<String>::new()
+        );
+        let longer = attr("allow(\n    dead_code,\n    unused,\n    reason = \"x\"\n)");
+        assert_eq!(check(&[file(A_RS, &short, &longer)], &list).len(), 1);
+    }
+
+    #[test]
+    fn cfg_attr_hides_neither_a_suppression_nor_an_ignored_test() {
+        let allow = attr("cfg_attr(all(), allow(dead_code, reason = \"x\"))");
+        assert_eq!(check(&[file(A_RS, "", &allow)], &[]).len(), 1);
+        let test = rust_test("one");
+        let ignored = format!("{}\n{test}", attr("cfg_attr(all(), ignore)"));
+        assert_eq!(
+            check(&[file(A_RS, &test, &ignored)], &[]),
+            [format!("{A_RS}: skipped test: 1 ignored, 0 before")]
+        );
+    }
+
+    #[test]
+    fn module_script_extensions_are_checked() {
+        for ext in ["mts", "cts", "mjs", "cjs"] {
+            let files = [file(&format!("web/src/a.{ext}"), "", "// @ts-ignore")];
+            assert_eq!(check(&files, &[]).len(), 1, "{ext}");
+        }
+    }
+
+    #[test]
+    fn skipped_tests_fail_and_exit_calls_do_not() {
+        let ignored = format!("{}\n{}", attr("ignore"), rust_test("one"));
         let skipped = [
-            file("crates/app/src/a.rs", &[concat!("#[ig", "nore]")], &[]),
-            file(
-                "web/src/a.test.ts",
-                &[concat!("it.sk", "ip('x', () => {});")],
-                &[],
-            ),
+            file(A_RS, &rust_test("one"), &ignored),
+            file("web/src/a.test.ts", "", "it.skip.each([1])('x', () => {});"),
+            file("web/src/b.test.ts", "", "test.skipIf(true)('x', () => {});"),
         ];
-        assert_eq!(check(&skipped, &[]).len(), 2);
+        assert_eq!(check(&skipped, &[]).len(), 3);
+        let exits = [file("web/src/cli.ts", "", "process.exit(1);")];
+        assert_eq!(check(&exits, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_new_test_does_not_stand_in_for_a_removed_one() {
+        let swapped = [
+            file(
+                A_RS,
+                &rust_test("validates_permissions"),
+                &rust_test("smoke"),
+            ),
+            file("web/src/a.test.ts", "it('adds', f);\n", "it('other', f);\n"),
+        ];
+        assert_eq!(
+            check(&swapped, &[]),
+            [
+                format!("{A_RS}: test removed: `validates_permissions`"),
+                "web/src/a.test.ts: test removed: `it('adds', f);`".to_owned(),
+            ]
+        );
+        let moved = [
+            file(A_RS, &rust_test("one"), ""),
+            file("crates/app/src/b.rs", "", &rust_test("one")),
+        ];
+        assert_eq!(check(&moved, &[]), Vec::<String>::new());
     }
 
     #[test]
     fn more_than_one_component_fails() {
         let files = [
-            file("plugins/forge-github/src/lib.rs", &["a"], &[]),
-            file("web/src/app.ts", &["b"], &[]),
+            file("plugins/forge-github/src/lib.rs", "", "a"),
+            file("web/src/app.ts", "", "b"),
         ];
         assert_eq!(
             check(&files, &[]),
@@ -235,14 +319,79 @@ mod tests {
     }
 
     #[test]
-    fn oversized_diffs_fail_unless_generated() {
-        let lines = vec!["x"; SIZE_CAP + 1];
-        let mut big = file("crates/domain/src/a.rs", &lines, &[]);
+    fn the_size_cap_is_inclusive_and_skips_generated_files() {
+        let mut big = file("crates/domain/src/a.rs", "", &"x\n".repeat(SIZE_CAP));
+        assert_eq!(check(std::slice::from_ref(&big), &[]), Vec::<String>::new());
+        big.removed.push("y".to_owned());
         assert_eq!(
             check(std::slice::from_ref(&big), &[]),
             ["601 changed lines, over the cap of 600"]
         );
         big.generated = true;
         assert!(check(&[big], &[]).is_empty());
+    }
+
+    #[test]
+    fn run_reads_the_change_and_the_approved_list() {
+        let line = attr("allow(dead_code, reason = \"x\")");
+        let repo = Repo::new(&[("crates/domain/src/a.rs", "fn a() {}\n")]);
+        repo.write("crates/domain/src/a.rs", &format!("{line}\nfn a() {{}}\n"));
+        repo.write(
+            "crates/domain/src/new.rs",
+            &format!("{line}\nfn b() {{}}\n"),
+        );
+        let violations = run(repo.root(), &repo.change()).unwrap();
+        assert_eq!(violations.len(), 2, "{violations:?}");
+        let entry = |file: &str| {
+            format!("[[suppression]]\nfile = \"{file}\"\nrule = \"dead_code\"\nreason = \"x\"\n")
+        };
+        let list = entry("crates/domain/src/a.rs") + &entry("crates/domain/src/new.rs");
+        repo.write(APPROVED, &list);
+        assert_eq!(
+            run(repo.root(), &repo.change()).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn run_counts_untracked_files_but_not_generated_ones() {
+        let repo = Repo::new(&[]);
+        repo.write("Cargo.lock", &"x\n".repeat(SIZE_CAP + 1));
+        assert_eq!(
+            run(repo.root(), &repo.change()).unwrap(),
+            Vec::<String>::new()
+        );
+        repo.write("crates/domain/src/big.rs", &"x\n".repeat(SIZE_CAP + 1));
+        assert_eq!(
+            run(repo.root(), &repo.change()).unwrap(),
+            ["601 changed lines, over the cap of 600"]
+        );
+    }
+
+    #[test]
+    fn an_approval_without_a_rule_is_an_error() {
+        let repo = Repo::new(&[]);
+        for entry in [
+            "file = \"a.rs\"\nrul = \"x\"",
+            "file = \"a.rs\"\nrule = \"\"",
+            "rule = \"x\"",
+        ] {
+            repo.write(APPROVED, &format!("[[suppression]]\n{entry}\n"));
+            let error = run(repo.root(), &repo.change()).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("needs a non-empty"),
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn run_checks_files_with_non_ascii_names() {
+        let repo = Repo::new(&[("web/src/é.ts", "export {};\n")]);
+        repo.write("web/src/é.ts", "// @ts-ignore\nexport {};\n");
+        assert_eq!(
+            run(repo.root(), &repo.change()).unwrap(),
+            ["web/src/é.ts: new lint suppression not in approved-suppressions.toml: `@ts-ignore`"]
+        );
     }
 }

@@ -6,6 +6,9 @@ mod diff;
 mod git;
 mod json;
 mod records;
+mod scan;
+#[cfg(test)]
+mod testrepo;
 
 use std::path::Path;
 use std::process::ExitCode;

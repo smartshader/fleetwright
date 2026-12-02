@@ -10,5 +10,8 @@ publish.workspace = true
 anyhow = "1.0.105"
 toml = "1.2.3"
 
+[dev-dependencies]
+tempfile = "3.27.0"
+
 [lints]
 workspace = true
