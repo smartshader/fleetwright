@@ -1,0 +1,10 @@
+# Approved lint suppressions.
+#
+# `cargo xtask diff` fails on any suppression not listed here. Each entry
+# names the file, the rule and the reason. Adding one needs the owner's
+# approval. See 08-enforcement.md and decision 0009.
+#
+# [[suppression]]
+# file = "crates/example/src/lib.rs"
+# rule = "clippy::too_many_lines"
+# reason = "Why this one case is acceptable."

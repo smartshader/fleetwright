@@ -3,6 +3,7 @@
 # Starts work on issues by itself. After every merge to main and every closed
 # issue, it looks for open issues in the active milestone whose dependencies
 # are all closed, and starts the agent on the next one by adding `run-agent`.
+# An issue that failed or is waiting for a decision stops the line.
 #
 # The owner's only routine action is approving merges.
 #
@@ -44,8 +45,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          active=$(gh api "repos/$REPO/issues?state=open&labels=run-agent&per_page=100" \
-            --jq '[.[] | select(.pull_request | not)] | length')
+          # In progress, or stopped and waiting for a person. Either way the
+          # line does not move past it.
+          active=$(gh api "repos/$REPO/issues?state=open&per_page=100" \
+            --jq '[.[]
+              | select(.pull_request | not)
+              | select([.labels[].name] | any(. == "run-agent" or . == "agent: failed" or . == "needs: decision"))]
+              | length')
           echo "In progress: $active (limit $MAX_ACTIVE)"
           if [ "$active" -ge "$MAX_ACTIVE" ]; then
             echo "At the limit. Nothing to start."
@@ -66,7 +72,7 @@ jobs:
               | select(.pull_request | not)
               | select(.user.login == \"$OWNER\")
               | select([.labels[].name] | any(startswith(\"model: \")))
-              | select([.labels[].name] | any(. == \"run-agent\" or . == \"agent: failed\" or . == \"blocked\") | not)
+              | select([.labels[].name] | any(. == \"run-agent\" or . == \"agent: failed\" or . == \"needs: decision\" or . == \"blocked\") | not)
               | .number] | sort | .[]")
 
           for n in $candidates; do

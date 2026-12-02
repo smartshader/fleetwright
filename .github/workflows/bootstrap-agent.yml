@@ -44,16 +44,36 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+    services:
+      # The same throwaway database CI uses, so the agent can run every check.
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: fleetwright
+          POSTGRES_PASSWORD: fleetwright
+          POSTGRES_DB: fleetwright_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fleetwright"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       GH_TOKEN: ${{ secrets.FORGE_TOKEN }}
       REPO: ${{ github.repository }}
       OWNER: ${{ github.repository_owner }}
       ISSUE: ${{ github.event.issue.number }}
+      TEST_DATABASE_URL: postgres://fleetwright:fleetwright@localhost:5432/fleetwright_test
+      SQLX_OFFLINE: "true"
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+
+      - name: Set up project tools
+        uses: ./.github/actions/setup
 
       - name: Pick the model from the issue labels
         id: model
@@ -85,7 +105,7 @@ jobs:
           claude_args: |
             --model ${{ steps.model.outputs.id }}
             --max-turns 80
-            --append-system-prompt "You are working on the Fleetwright repository. Before changing anything, read AGENTS.md and docs/architecture/ if they exist, and follow them. Work on this one issue only: one task, one pull request, one component. Do not edit files under .github/, docs/architecture/, or any lint, format or dependency-allowlist configuration unless the issue asks for exactly that. If the task needs a new crate, port, dependency or table that the architecture does not already describe, stop and say so in a comment instead of inventing it. Run the project's check command before finishing, if one exists. Commit your work to the branch you were given; the workflow opens the pull request."
+            --append-system-prompt "You are working on the Fleetwright repository. Before changing anything, read AGENTS.md and docs/architecture/ if they exist, and follow them. Work on this one issue only: one task, one pull request, one component. Do not edit files under .github/, docs/architecture/, or any lint, format or dependency-allowlist configuration unless the issue asks for exactly that. If the task needs a new crate, port, dependency or table that the architecture does not already describe, stop and say so in a comment instead of inventing it. Run `just check` before finishing; it must pass. Commit your work to the branch you were given; the workflow opens the pull request. End your final comment with one line that says exactly `Status: complete` if every item under the issue's Done-when heading is met, `Status: partial` if you delivered some of it, or `Status: needs decision` if you changed nothing because a decision is needed. Say what is left after a partial or needs-decision status."
 
       - name: Open the pull request
         env:
@@ -94,21 +114,52 @@ jobs:
           TITLE: ${{ github.event.issue.title }}
         run: |
           set -euo pipefail
+          label() { gh api -X POST "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=$1" --silent; }
+
+          # The agent ends its report with a status line.
+          report=$(gh api "repos/$REPO/issues/$ISSUE/comments?per_page=100" \
+            --jq '[.[] | select(.body | test("Claude finished"))] | last | .body // ""')
+          if grep -qi 'Status: complete' <<<"$report"; then
+            status=complete
+          elif grep -qi 'Status: partial' <<<"$report"; then
+            status=partial
+          else
+            status=needs-decision
+          fi
+          echo "Agent status: $status"
+
           branch="$BRANCH_FROM_ACTION"
           if [ -z "$branch" ]; then
             branch=$(gh api "repos/$REPO/branches?per_page=100" --jq '.[].name' \
               | grep -E "^claude/issue-${ISSUE}-" | sort | tail -1 || true)
           fi
+
+          # Nothing pushed: the agent stopped to ask. That is not a failure,
+          # but the line waits for a person.
           if [ -z "$branch" ]; then
-            echo "::error::The agent did not push a branch."
-            exit 1
+            label "needs: decision"
+            gh api -X DELETE "repos/$REPO/issues/$ISSUE/labels/run-agent" --silent || true
+            echo "No branch pushed. Marked the issue as needing a decision."
+            exit 0
           fi
+
           open=$(gh api "repos/$REPO/pulls?state=open&head=$OWNER:$branch" --jq 'length')
           if [ "$open" != "0" ]; then
             echo "A pull request for $branch already exists."
             exit 0
           fi
-          body=$(printf 'Closes #%s\n\nWritten by Claude Code with model `%s`, started by the dispatcher.\n\nTo send this back for changes, write a comment that starts with `@claude` and says what to fix.' "$ISSUE" "$MODEL")
+
+          # Only finished work closes the issue.
+          if [ "$status" = complete ]; then
+            link="Closes #$ISSUE"
+            note=""
+          else
+            link="Part of #$ISSUE"
+            note=$(printf '\n\n**This does not finish the issue.** The agent reported `%s`. Read its comment on #%s before merging. The issue stays open and the line waits.' "$status" "$ISSUE")
+            label "needs: decision"
+            gh api -X DELETE "repos/$REPO/issues/$ISSUE/labels/run-agent" --silent || true
+          fi
+          body=$(printf '%s\n\nWritten by Claude Code with model `%s`, started by the dispatcher.%s\n\nTo send this back for changes, write a comment that starts with `@claude` and says what to fix.' "$link" "$MODEL" "$note")
           gh api -X POST "repos/$REPO/pulls" \
             -f title="$TITLE" -f head="$branch" -f base="main" -f body="$body" \
             --jq '"Opened " + .html_url'
@@ -117,8 +168,9 @@ jobs:
         if: failure()
         run: |
           gh api -X POST "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=agent: failed" --silent || true
+          gh api -X DELETE "repos/$REPO/issues/$ISSUE/labels/run-agent" --silent || true
           gh api -X POST "repos/$REPO/issues/$ISSUE/comments" \
-            -f body="The agent run failed. Log: $GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID. Remove the \`agent: failed\` and \`run-agent\` labels to let the dispatcher try again." \
+            -f body="The agent run failed. Log: $GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID. Remove the \`agent: failed\` label to let the dispatcher try again." \
             --silent || true
 
   follow-up:
@@ -144,6 +196,9 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Set up project tools
+        uses: ./.github/actions/setup
+
       - name: Run Claude Code on the comment
         uses: anthropics/claude-code-action@v1
         with:
@@ -153,4 +208,4 @@ jobs:
           claude_args: |
             --model claude-opus-5-5
             --max-turns 60
-            --append-system-prompt "You are working on the Fleetwright repository. Read AGENTS.md and docs/architecture/ if they exist, and follow them. Do only what the comment asks. Do not edit files under .github/, docs/architecture/, or any lint, format or dependency-allowlist configuration unless asked for exactly that. Run the project's check command before finishing, if one exists."
+            --append-system-prompt "You are working on the Fleetwright repository. Read AGENTS.md and docs/architecture/ if they exist, and follow them. Do only what the comment asks. Do not edit files under .github/, docs/architecture/, or any lint, format or dependency-allowlist configuration unless asked for exactly that. Run `just check` before finishing; it must pass."
