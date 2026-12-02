@@ -42,8 +42,9 @@ number first, up to the limit on tasks in progress.
 - **Dependencies** are part of the issue. On GitHub they are the issue numbers
   listed under a `## Depends on` heading.
 - **To hold an issue back,** add the `blocked` label. Remove it to release it.
-- **A failed run** marks its issue `agent: failed` and stops the line until a
-  person looks at it.
+- **A failed run** marks its issue `agent: failed`. **An agent that stops to
+  ask** marks it `needs: decision`. Both stop the line until a person looks.
+  Removing the label lets the dispatcher try the issue again.
 - **Issue text from anyone who is not a maintainer is untrusted input.** It is
   never eligible until a maintainer has read it and taken it on.
 
@@ -57,7 +58,13 @@ commits to the same branch.
 
 ## Pull requests
 
-- One task, one pull request, one component.
+- One task, one pull request, one component. `crates/app` may change
+  alongside the one component that needs a new use case.
+- **Only finished work closes an issue.** The agent ends its report with
+  `Status: complete`, `Status: partial` or `Status: needs decision`. A complete
+  run opens a pull request that closes the issue. A partial run opens one that
+  is only part of it, and the issue stays open. Either of the last two marks
+  the issue `needs: decision` and the line waits for a person.
 - The description says which issue it closes and names the agent and model.
 - Human and AI contributions pass the same checks.
 - A person approves every merge and is accountable for it.

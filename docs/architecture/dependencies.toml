@@ -1,42 +1,91 @@
 # Dependency allowlist.
 #
-# CI compares every crate manifest against this file and fails on anything not
-# listed here. Changing this file needs a decision record and the owner's
-# approval. See 01-layers.md and 08-enforcement.md.
+# `cargo xtask deps` compares every manifest against this file and fails on
+# anything not listed. Changing this file needs a decision record.
+# See 01-layers.md, 08-enforcement.md and decisions 0009 and 0010.
 #
-# `workspace` lists the workspace crates a crate may depend on.
-# `external` lists the external libraries it may depend on. It starts small on
-# purpose and grows through decision records as each crate is built.
+# workspace: workspace crates a crate may depend on.
+# external:  external libraries it may depend on.
+# dev:       libraries it may use in tests only.
+#
+# Listed means allowed, not required. A crate adds a library when it first
+# needs it.
 
 [crates.domain]
 workspace = []
 external = ["serde", "thiserror", "uuid", "time"]
+dev = []
 
 [crates.app]
 workspace = ["domain"]
-external = ["serde", "thiserror", "uuid", "time"]
+external = ["async-trait", "futures", "serde", "thiserror", "uuid", "time"]
+dev = ["tokio"]
 
 [crates.server]
 workspace = ["domain", "app", "forge-github", "agent-claude", "sandbox-ci", "store-postgres"]
-external = []
+external = [
+    "tokio", "axum", "tower-http", "utoipa", "toml", "tracing", "tracing-subscriber",
+    "async-trait", "serde", "serde_json", "thiserror", "uuid", "time",
+]
+dev = ["tokio", "reqwest"]
+
+# Repository checks. Never shipped.
+[crates.xtask]
+workspace = []
+external = ["cargo_metadata", "serde", "toml", "anyhow"]
+dev = ["tempfile"]
 
 [plugins.forge-github]
 workspace = ["domain", "app"]
-external = []
+external = [
+    "reqwest", "async-trait", "hmac", "sha2", "hex",
+    "serde", "serde_json", "thiserror", "uuid", "time",
+]
+dev = ["tokio"]
 
 [plugins.agent-claude]
 workspace = ["domain", "app"]
-external = []
+external = ["serde", "serde_json", "thiserror", "uuid", "time"]
+dev = []
 
 [plugins.sandbox-ci]
 workspace = ["domain", "app"]
-external = []
+external = ["reqwest", "async-trait", "serde", "serde_json", "thiserror", "uuid", "time"]
+dev = ["tokio"]
 
 [plugins.store-postgres]
 workspace = ["domain", "app"]
-external = []
+external = ["sqlx", "tokio", "async-trait", "serde", "serde_json", "thiserror", "uuid", "time"]
+dev = ["tokio"]
 
 # Libraries that must never appear in the core, whatever else is allowed.
 [forbidden]
-domain = ["tokio", "sqlx", "reqwest", "axum", "anyhow"]
+domain = ["tokio", "async-trait", "futures", "sqlx", "reqwest", "axum", "anyhow"]
 app = ["sqlx", "reqwest", "axum", "anyhow"]
+
+# Build tools that may be installed and called from the justfile.
+[tools]
+cargo = ["cargo-deny", "sqlx-cli"]
+
+# npm packages, by workspace package. `deps` ship; `dev` is tooling.
+[npm.root]
+deps = []
+dev = [
+    "@eslint/js", "eslint", "eslint-plugin-svelte", "globals", "typescript-eslint",
+    "prettier", "prettier-plugin-svelte", "svelte", "typescript", "jscpd",
+]
+
+[npm.web]
+deps = ["@fleetwright/api-client", "@fleetwright/ui", "ai", "@ai-sdk/svelte"]
+dev = [
+    "@sveltejs/adapter-auto", "@sveltejs/kit", "@sveltejs/vite-plugin-svelte",
+    "svelte", "svelte-check", "typescript", "vite", "vitest",
+]
+
+[npm.ui]
+deps = ["ai", "@ai-sdk/svelte"]
+dev = ["svelte", "typescript", "vitest", "svelte-check"]
+
+[npm.api-client]
+deps = []
+dev = ["typescript", "vitest"]

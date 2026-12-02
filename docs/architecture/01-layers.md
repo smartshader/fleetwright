@@ -7,6 +7,7 @@ crates/
   domain/              types and rules, no IO
   app/                 use cases and port traits
   server/              composition root: HTTP API and scheduler loop
+  xtask/               repository checks, never shipped
 plugins/
   forge-github/        one crate per plugin
   agent-claude/
@@ -32,6 +33,7 @@ One Cargo workspace covers `crates/` and `plugins/`. One pnpm workspace covers
 | App | `crates/app` | Use cases, port traits, port data types, app errors | `domain` |
 | Plugins | `plugins/*` | One implementation of one port each | `app`, `domain` |
 | Server | `crates/server` | Wiring, HTTP handlers, scheduler loop, config | `app`, `domain`, every plugin |
+| Tooling | `crates/xtask` | Repository checks run by `just check` | Nothing in the workspace |
 | Packages | `packages/*` | Generated API client, shared components | Other packages, through public entry points |
 | Web | `web/` | Pages and UI state | `packages/*` only |
 
@@ -54,9 +56,9 @@ One Cargo workspace covers `crates/` and `plugins/`. One pnpm workspace covers
 ## How this is enforced
 
 - Rust: each layer is a crate, so a forbidden import does not compile unless
-  someone adds the dependency to a manifest. CI then compares every manifest
-  against [dependencies.toml](dependencies.toml) and fails on anything not
-  listed.
+  someone adds the dependency to a manifest. `cargo xtask deps` then compares
+  every manifest against [dependencies.toml](dependencies.toml) and fails on
+  anything not listed.
 - TypeScript: lint boundary rules for `web/` and `packages/`.
 - Changing `dependencies.toml` needs a decision record and the owner's approval.
 

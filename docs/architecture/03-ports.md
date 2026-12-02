@@ -6,6 +6,10 @@ no connections, no library types from a plugin's dependencies.
 
 ## MVP ports
 
+`ForgePort`, `SandboxPort` and `StorePort` are async. `AgentPort` is
+synchronous because it is pure. See
+[decision 0010](decisions/0010-async-ports-and-libraries.md).
+
 ### ForgePort
 
 Talks to the code host.

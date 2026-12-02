@@ -44,12 +44,15 @@ Adding a plugin is: a new crate, one line in the server's list, one entry in
 ## Conformance suites
 
 `crates/app` ships a test suite per extension point, written against the port
-trait. Each plugin runs the suite against its own implementation. The suite is
+trait, together with an in-memory fake of each port. Both sit behind the
+`conformance` feature so normal builds do not include them. Each plugin runs the suite against its own implementation. The suite is
 the definition of correct behaviour: for example, that `claim_next` never hands
 the same task to two callers, or that `verify_delivery` rejects a bad signature.
 
 A plugin that needs a real external service to pass (a database, a forge) runs
-the suite against a throwaway instance in CI, never against production.
+the suite against a throwaway instance, never against production. The store
+plugin uses the database in `TEST_DATABASE_URL`, which CI and the agent runner
+provide.
 
 ## Compiled in, for now
 

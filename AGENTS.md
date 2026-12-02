@@ -30,6 +30,19 @@ wins on any conflict.
   `AGENTS.md` files, migrations, `README.md`, `CONTRIBUTING.md`, `LICENSE`.
   Do not edit them unless the issue asks for exactly that.
 
+## When you finish
+
+End your report on the issue with one line:
+
+- `Status: complete` if every item under the issue's "Done when" is met.
+- `Status: partial` if you delivered some of it. Say what is left.
+- `Status: needs decision` if you changed nothing because a decision is
+  needed. Say which.
+
+Only a complete run closes the issue. Do not claim complete to keep things
+moving; a partial run that says so is the right outcome when something is
+missing.
+
 ## Before you open a pull request
 
 - Run `just check`. It must pass.
@@ -44,6 +57,7 @@ wins on any conflict.
 | `crates/domain` | Types and rules, no IO | [AGENTS.md](crates/domain/AGENTS.md) |
 | `crates/app` | Use cases and port traits | [AGENTS.md](crates/app/AGENTS.md) |
 | `crates/server` | Composition root, HTTP API, scheduler | [AGENTS.md](crates/server/AGENTS.md) |
+| `crates/xtask` | Repository checks, never shipped | See [decision 0009](docs/architecture/decisions/0009-build-tooling.md) |
 | `plugins/*` | One port implementation per crate | `plugins/<name>/AGENTS.md` |
 | `packages/api-client` | Generated API client | [AGENTS.md](packages/api-client/AGENTS.md) |
 | `packages/ui` | Shared Svelte components | [AGENTS.md](packages/ui/AGENTS.md) |

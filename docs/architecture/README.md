@@ -22,6 +22,7 @@ request out.
 | [08-enforcement.md](08-enforcement.md) | Every rule and the check that enforces it |
 | [09-process.md](09-process.md) | How work flows: automatic starts, issue types, model routing, decision records |
 | [dependencies.toml](dependencies.toml) | The dependency allowlist that CI checks |
+| [approved-suppressions.toml](approved-suppressions.toml) | Lint suppressions the owner has approved |
 | [decisions/](decisions/) | Decision records |
 
 ## Principles
