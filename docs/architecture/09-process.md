@@ -32,9 +32,28 @@ In the product this becomes the `model` field on a task. See
 
 ## Starting work
 
-Only the repository owner starts an agent on an issue, by adding the
-`run-agent` label. Issue text written by anyone else is untrusted input and is
-read by the owner before it is labelled.
+Work starts by itself. Nobody labels issues by hand.
+
+An issue is **eligible** when it is in the active milestone, carries a `model:`
+label, and was written by a maintainer. An eligible issue is **ready** when
+every issue it depends on is closed. The dispatcher starts ready issues, lowest
+number first, up to the limit on tasks in progress.
+
+- **Dependencies** are part of the issue. On GitHub they are the issue numbers
+  listed under a `## Depends on` heading.
+- **To hold an issue back,** add the `blocked` label. Remove it to release it.
+- **A failed run** marks its issue `agent: failed` and stops the line until a
+  person looks at it.
+- **Issue text from anyone who is not a maintainer is untrusted input.** It is
+  never eligible until a maintainer has read it and taken it on.
+
+The owner's routine job is one thing: reviewing and approving merges.
+
+## Sending work back
+
+To ask for changes instead of merging, write a comment on the pull request
+that starts with `@claude` and says what to fix. The agent pushes follow-up
+commits to the same branch.
 
 ## Pull requests
 
