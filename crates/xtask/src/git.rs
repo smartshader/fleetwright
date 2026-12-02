@@ -151,9 +151,16 @@ fn unquote(quoted: &str) -> String {
                     });
                     bytes.push(value);
                 }
-                Some(b'n') => bytes.push(b'\n'),
-                Some(b't') => bytes.push(b'\t'),
-                Some(other) => bytes.push(other),
+                Some(letter) => bytes.push(match letter {
+                    b'a' => 0x07,
+                    b'b' => 0x08,
+                    b'f' => 0x0c,
+                    b'n' => b'\n',
+                    b'r' => b'\r',
+                    b't' => b'\t',
+                    b'v' => 0x0b,
+                    other => other,
+                }),
                 None => break,
             },
             _ => bytes.push(byte),
@@ -211,6 +218,14 @@ mod tests {
                     diff --git a/web/a b/c.ts b/web/a b/c.ts\n";
         let paths: Vec<String> = parse_diff(text).into_iter().map(|f| f.path).collect();
         assert_eq!(paths, ["web/café \"x\".ts", "web/a b/c.ts"]);
+    }
+
+    #[test]
+    fn decodes_every_escape_git_writes_in_a_path() {
+        let text =
+            "diff --git \"a/x\\a\\b\\f\\n\\r\\t\\v\\\\.ts\" \"b/x\\a\\b\\f\\n\\r\\t\\v\\\\.ts\"\n";
+        let paths: Vec<String> = parse_diff(text).into_iter().map(|f| f.path).collect();
+        assert_eq!(paths, ["x\u{7}\u{8}\u{c}\n\r\t\u{b}\\.ts"]);
     }
 
     fn paths(repo: &Repo) -> Vec<String> {

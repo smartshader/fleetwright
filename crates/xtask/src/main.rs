@@ -5,6 +5,7 @@ mod deps;
 mod diff;
 mod git;
 mod json;
+mod lex;
 mod records;
 mod scan;
 #[cfg(test)]

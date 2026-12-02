@@ -1,13 +1,27 @@
 //! Finds lint suppressions, tests and skipped tests in source text.
 
-use std::str::CharIndices;
+use crate::lex::{self, Lang};
 
 const TS_DIRECTIVES: [&str; 3] = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
 /// Directives that can name the rules they switch off.
 const NAMED_DIRECTIVES: [&str; 2] = ["eslint-disable", "svelte-ignore"];
 const TEST_FNS: [&str; 3] = ["it", "test", "describe"];
 const SKIP_ALIASES: [&str; 3] = ["xit", "xtest", "xdescribe"];
-const SKIP_MODIFIERS: [&str; 4] = ["skip", "only", "todo", "skipIf"];
+/// What may sit between a test function and its call. Anything else, as in
+/// `it.next()`, is not a test.
+const MODIFIERS: [&str; 10] = [
+    "each",
+    "for",
+    "concurrent",
+    "sequential",
+    "fails",
+    "skip",
+    "only",
+    "todo",
+    "skipIf",
+    "runIf",
+];
+const SKIP_MODIFIERS: [&str; 5] = ["skip", "only", "todo", "skipIf", "runIf"];
 
 /// A Rust attribute, with any `cfg_attr` wrapper removed.
 struct Attr {
@@ -15,6 +29,14 @@ struct Attr {
     args: Vec<String>,
     /// Where the attribute ends in the source text.
     end: usize,
+}
+
+/// A call to a test function in TypeScript or JavaScript.
+struct Call {
+    name: String,
+    modifiers: Vec<String>,
+    /// The first argument of the call, as written: the test's title.
+    title: String,
 }
 
 pub fn is_rust(path: &str) -> bool {
@@ -26,7 +48,7 @@ pub fn suppressions(path: &str, text: &str) -> Vec<String> {
     if !is_rust(path) {
         return text.lines().flat_map(comment_rules).collect();
     }
-    attributes(text)
+    attributes(&lex::code(text, Lang::Rust))
         .into_iter()
         .filter(|attr| attr.name == "allow" || attr.name == "expect")
         .flat_map(|attr| attr.args)
@@ -34,22 +56,19 @@ pub fn suppressions(path: &str, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The tests in `text`: function names in Rust, the opening line elsewhere.
+/// The tests in `text`: function names in Rust, titles elsewhere.
 pub fn tests(path: &str, text: &str) -> Vec<String> {
     if !is_rust(path) {
-        let opens_test = |line: &&str| {
-            words(line).first().is_some_and(|(word, rest)| {
-                ["it", "test"].contains(word) && rest.starts_with(['(', '.'])
-            })
-        };
-        let lines = text.lines().map(str::trim).filter(opens_test);
-        return lines.map(str::to_owned).collect();
+        let calls = calls(text).into_iter();
+        let tests = calls.filter(|call| call.name == "it" || call.name == "test");
+        return tests.map(|call| call.title).collect();
     }
-    attributes(text)
+    let code = lex::code(text, Lang::Rust);
+    attributes(&code)
         .iter()
         .filter(|attr| attr.name == "test" || attr.name.ends_with("::test"))
         .filter_map(|attr| {
-            let (_, rest) = text.get(attr.end..)?.split_once("fn ")?;
+            let (_, rest) = code.get(attr.end..)?.split_once("fn ")?;
             let name = rest.split(|c| !is_ident(c)).next()?;
             Some(name.to_owned())
         })
@@ -58,16 +77,67 @@ pub fn tests(path: &str, text: &str) -> Vec<String> {
 
 /// How many Rust tests `text` marks as ignored.
 pub fn ignored(text: &str) -> usize {
-    let attrs = attributes(text);
+    let attrs = attributes(&lex::code(text, Lang::Rust));
     attrs.iter().filter(|attr| attr.name == "ignore").count()
 }
 
-/// Whether a TypeScript or JavaScript line skips, isolates or stubs a test.
-pub fn skips_test(line: &str) -> bool {
-    words(line).iter().any(|(word, rest)| {
-        (SKIP_ALIASES.contains(word) && rest.starts_with(['(', '.']))
-            || (TEST_FNS.contains(word)
-                && modifiers(rest).iter().any(|m| SKIP_MODIFIERS.contains(m)))
+/// The TypeScript or JavaScript test calls in `text` that skip, isolate or
+/// stub a test, each as the call and its title.
+pub fn skips(text: &str) -> Vec<String> {
+    let skips = calls(text).into_iter().filter(|call| {
+        let skipping = |m: &String| SKIP_MODIFIERS.contains(&m.as_str());
+        SKIP_ALIASES.contains(&call.name.as_str()) || call.modifiers.iter().any(skipping)
+    });
+    skips
+        .map(|call| {
+            let chain: String = call.modifiers.iter().map(|m| format!(".{m}")).collect();
+            format!("{}{chain} {}", call.name, call.title)
+        })
+        .collect()
+}
+
+/// Every test call in `text`. Comments and strings are blanked first, so a
+/// call that is only written about is not one.
+fn calls(text: &str) -> Vec<Call> {
+    let code = lex::code(text, Lang::Script);
+    let words = words(&code).into_iter();
+    words
+        .filter(|(name, _)| TEST_FNS.contains(name) || SKIP_ALIASES.contains(name))
+        .filter_map(|(name, rest)| call(text, &code, name, code.len() - rest.len()))
+        .collect()
+}
+
+/// Reads the chain after a test function's name at `at`, as in
+/// `.skip.each([1])('title', f)`. The last call in the chain takes the title.
+fn call(text: &str, code: &str, name: &str, mut at: usize) -> Option<Call> {
+    let mut modifiers = Vec::new();
+    let mut title = None;
+    loop {
+        let rest = &code[at..];
+        // Prettier breaks a long chain before a dot, never before a bracket.
+        let dotted = rest.trim_start().strip_prefix('.');
+        if let Some(after) = dotted {
+            let len = after.find(|c| !is_ident(c)).unwrap_or(after.len());
+            if !MODIFIERS.contains(&&after[..len]) {
+                return None;
+            }
+            modifiers.push(after[..len].to_owned());
+            at = code.len() - after.len() + len;
+        } else if rest.starts_with('(') {
+            let close = at + 1 + closing(&code[at + 1..], ')')?;
+            let first = closing(&code[at + 1..close], ',').map_or(close, |comma| at + 1 + comma);
+            title = Some(text[at + 1..first].trim().to_owned());
+            at = close + 1;
+        } else if let Some(table) = rest.strip_prefix('`') {
+            at += 2 + table.find('`')?;
+        } else {
+            break;
+        }
+    }
+    Some(Call {
+        name: name.to_owned(),
+        modifiers,
+        title: title?,
     })
 }
 
@@ -77,27 +147,16 @@ fn is_ident(c: char) -> bool {
 
 /// Each identifier that starts a name, with the text after it. Property
 /// names are left out, so `process.exit(` does not yield `exit`.
-fn words(line: &str) -> Vec<(&str, &str)> {
+fn words(text: &str) -> Vec<(&str, &str)> {
     let mut found = Vec::new();
     let mut previous = ' ';
-    for (at, c) in line.char_indices() {
+    for (at, c) in text.char_indices() {
         if is_ident(c) && !is_ident(previous) && previous != '.' {
-            let rest = &line[at..];
+            let rest = &text[at..];
             let len = rest.find(|c| !is_ident(c)).unwrap_or(rest.len());
             found.push(rest.split_at(len));
         }
         previous = c;
-    }
-    found
-}
-
-/// The `.name` chain at the start of `rest`, as in `.skip.each(`.
-fn modifiers(mut rest: &str) -> Vec<&str> {
-    let mut found = Vec::new();
-    while let Some(after) = rest.strip_prefix('.') {
-        let len = after.find(|c| !is_ident(c)).unwrap_or(after.len());
-        found.push(&after[..len]);
-        rest = &after[len..];
     }
     found
 }
@@ -137,8 +196,8 @@ fn is_reason(arg: &str) -> bool {
         .is_some_and(|rest| rest.trim_start().starts_with('='))
 }
 
-/// Every attribute in Rust source, read to its closing bracket so that one
-/// spread over several lines is seen whole.
+/// Every attribute in blanked Rust source, read to its closing bracket so
+/// that one spread over several lines is seen whole.
 fn attributes(text: &str) -> Vec<Attr> {
     let mut found = Vec::new();
     for (hash, _) in text.match_indices('#') {
@@ -193,40 +252,25 @@ fn split_args(mut text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Where the first `close` outside brackets and string literals is.
+/// Where the first `close` outside brackets is, in blanked source.
 fn closing(text: &str, close: char) -> Option<usize> {
     let mut depth = 0usize;
-    let mut chars = text.char_indices();
-    while let Some((at, c)) = chars.next() {
+    for (at, c) in text.char_indices() {
         match c {
-            '"' => skip_string(&mut chars),
             c if c == close && depth == 0 => return Some(at),
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
     None
 }
 
-fn skip_string(chars: &mut CharIndices) {
-    while let Some((_, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '"' => return,
-            _ => {}
-        }
-    }
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
 
-    /// Builds an attribute from its body, so this file holds no literal one
-    /// for the check to find when it runs on itself.
+    /// Builds an attribute from its body.
     pub fn attr(body: &str) -> String {
         format!("#{}{body}]", '[')
     }
@@ -278,9 +322,64 @@ pub mod tests {
     }
 
     #[test]
-    fn exit_calls_are_not_skipped_tests() {
-        for line in ["process.exit(1);", "exit(1)", "items.skip(1)", "it('x', f)"] {
-            assert!(!skips_test(line), "{line}");
+    fn comments_and_strings_hold_no_rust_attributes() {
+        let allow = attr("allow(dead_code, reason = \"x\")");
+        let test = format!("{}\nfn one() {{}}\n", attr("test"));
+        let quiet = format!(
+            "// {allow}\n/// Mentions {allow} in a doc comment.\nlet s = \"{}\";\n// {}\n// fn two() {{}}\n",
+            attr("allow(unused)"),
+            attr("test")
+        );
+        assert!(suppressions("a.rs", &quiet).is_empty());
+        assert!(tests("a.rs", &quiet).is_empty());
+        assert_eq!(tests("a.rs", &format!("{quiet}{test}")), ["one"]);
+        let noted =
+            attr("allow(\n    // isn't \"needed\n    dead_code, // why\n    reason = \"x\"\n)");
+        assert_eq!(suppressions("a.rs", &noted), ["dead_code"]);
+    }
+
+    #[test]
+    fn a_script_test_is_named_by_its_title_wherever_it_sits() {
+        let text = "test(\n  \"validates_permissions\",\n  async () => {},\n);\n\
+                    it.each([\n  [1, 2],\n])('adds %i', (a, b) => {});\n\
+                    it.concurrent\n  .skipIf(ci)(`slow`, f);\ntest(name, f);\n";
+        assert_eq!(
+            tests("a.ts", text),
+            ["\"validates_permissions\"", "'adds %i'", "`slow`", "name"]
+        );
+        assert_eq!(
+            tests("a.ts", "it('x', async () => { expect(1).toBe(1); });"),
+            ["'x'"]
+        );
+    }
+
+    #[test]
+    fn only_test_calls_are_script_tests() {
+        for line in [
+            "it.next();",
+            "test.value = 1;",
+            "const it = 3;",
+            "// it('x', f)",
+            "s = \"it('x', f)\";",
+        ] {
+            assert!(tests("a.ts", line).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn exit_calls_and_quoted_skips_are_not_skipped_tests() {
+        for line in [
+            "process.exit(1);",
+            "exit(1)",
+            "items.skip(1)",
+            "it('x', f)",
+            "const example = \"it.skip('x', f)\";",
+            "const other = `xit('x', f)`;",
+            "// it.skip('x', f)",
+            "/* describe.only('x', f) */",
+            "<!-- test.todo('x') -->",
+        ] {
+            assert!(skips(line).is_empty(), "{line}");
         }
     }
 
@@ -294,9 +393,12 @@ pub mod tests {
             "test.todo('x')",
             "it.skip.each([1])('x', f)",
             "test.skipIf(true)('x', f)",
+            "it.runIf(false)('x', f)",
             "  it.concurrent.skip('x', f)",
+            "it.skip(\n  'x',\n  f,\n)",
         ] {
-            assert!(skips_test(line), "{line}");
+            assert_eq!(skips(line).len(), 1, "{line}");
         }
+        assert_eq!(skips("it.skip.each([1])('x', f)"), ["it.skip.each 'x'"]);
     }
 }

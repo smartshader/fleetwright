@@ -58,9 +58,12 @@ fn new_skips(file: &FileDiff) -> Vec<String> {
         let message = format!("{path}: skipped test: {after} ignored, {before} before");
         return Vec::from_iter((after > before).then_some(message));
     }
-    let skipped = file.added.iter().filter(|line| scan::skips_test(line));
-    skipped
-        .map(|line| format!("{path}: skipped test: `{}`", line.trim()))
+    let before = tally(scan::skips(&file.before));
+    let after = tally(scan::skips(&file.after));
+    let new = after
+        .iter()
+        .filter(|(skip, count)| **count > before.get(*skip).copied().unwrap_or(0));
+    new.map(|(skip, _)| format!("{path}: skipped test: `{skip}`"))
         .collect()
 }
 
@@ -283,6 +286,49 @@ mod tests {
     }
 
     #[test]
+    fn a_skip_in_a_string_or_comment_is_not_a_skipped_test() {
+        let text = "const example = \"it.skip('x', f)\";\n// xit('y', f)\n";
+        let files = [file("web/src/docs.ts", "", text)];
+        assert_eq!(check(&files, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_wrapped_script_test_is_not_replaced_by_another() {
+        let wrapped = |title: &str| format!("test(\n  \"{title}\",\n  () => {{}},\n);\n");
+        let path = "web/src/a.test.ts";
+        let swapped = [file(
+            path,
+            &wrapped("validates_permissions"),
+            &wrapped("smoke"),
+        )];
+        assert_eq!(
+            check(&swapped, &[]),
+            [format!("{path}: test removed: `\"validates_permissions\"`")]
+        );
+        let edited = [file(
+            path,
+            "it('x', () => {});\n",
+            "it('x', async () => { run(); });\n",
+        )];
+        assert_eq!(check(&edited, &[]), Vec::<String>::new());
+        let iterator = [file("web/src/a.ts", "it.next();\n", "")];
+        assert_eq!(check(&iterator, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_commented_out_rust_test_is_a_removed_test() {
+        let test = rust_test("one");
+        let commented: String = test.lines().map(|line| format!("// {line}\n")).collect();
+        assert_eq!(
+            check(&[file(A_RS, &test, &commented)], &[]),
+            [format!("{A_RS}: test removed: `one`")]
+        );
+        let allow = attr("allow(dead_code, reason = \"x\")");
+        let uncommented = [file(A_RS, &format!("// {allow}\n"), &format!("{allow}\n"))];
+        assert_eq!(check(&uncommented, &[]).len(), 1);
+    }
+
+    #[test]
     fn a_new_test_does_not_stand_in_for_a_removed_one() {
         let swapped = [
             file(
@@ -296,7 +342,7 @@ mod tests {
             check(&swapped, &[]),
             [
                 format!("{A_RS}: test removed: `validates_permissions`"),
-                "web/src/a.test.ts: test removed: `it('adds', f);`".to_owned(),
+                "web/src/a.test.ts: test removed: `'adds'`".to_owned(),
             ]
         );
         let moved = [
