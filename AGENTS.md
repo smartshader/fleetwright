@@ -21,6 +21,8 @@ wins on any conflict.
   arguments.
 - **No new structure without a decision record.** A new crate, port, table,
   dependency or rule: stop and say so on the issue instead of writing it.
+  `cargo xtask records` fails a new crate, dependency or migration unless the
+  change adds a record or a commit message cites one, as in `decision 0009`.
 - **No shortcuts.** No `unsafe`. No `unwrap` or `expect` outside tests and
   server startup. No new lint suppressions, placeholders, commented-out code or
   `any`. Do not remove, skip or weaken tests.
