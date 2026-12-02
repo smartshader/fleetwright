@@ -122,6 +122,6 @@ earlier one and says so.
 
 ## Deployment
 
-Every approved merge to `main` deploys itself. The forge's pipeline does the
+Every merge to `main` deploys itself. The forge's pipeline does the
 deploy, never the product and never an agent: health check, smoke task, switch,
 and automatic rollback on failure.

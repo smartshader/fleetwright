@@ -45,7 +45,7 @@ and is listed so nobody assumes a check exists.
 | Protected paths change only when the issue asks for exactly that | Agent instructions, and the owner's review at merge | Review |
 | Nothing reaches `main` without a pull request and a passing `check` | Branch protection on `main`, for administrators too | Automated |
 | Every pull request is reviewed by a second model before merge | The reviewer bot; see [09-process.md](09-process.md) | Review |
-| The owner merges changes to protected paths and issues labelled `review: careful` | Bot instructions; see [decision 0011](decisions/0011-orca-bots-and-merge-gate.md) | Review |
+| The owner merges pull requests that touch a protected path, whose issue is labelled `review: careful`, that come from anyone other than the owner or the owner's agents, or whose description says the owner merges them | Bot instructions; see [decision 0011](decisions/0011-orca-bots-and-merge-gate.md) | Review |
 | One task, one pull request, one component | `cargo xtask diff`. `crates/app` may change alongside the one component that needs a new use case; docs and tests may sit alongside | Automated |
 | Diff size cap | `cargo xtask diff`: 600 changed lines, lock files and generated files excluded | Automated |
 | New dependency needs approval | `cargo xtask deps`; `dependencies.toml` is a protected path | Automated |
