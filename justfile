@@ -18,10 +18,11 @@ fmt: install
 install:
     pnpm install --frozen-lockfile
 
-# Repository checks in crates/xtask: dependency allowlist and decision records.
-# See docs/architecture/decisions/0009-build-tooling.md.
+# Repository checks in crates/xtask: dependency allowlist, diff rules against
+# main and decision records. See docs/architecture/decisions/0009-build-tooling.md.
 xtask:
     cargo xtask deps
+    cargo xtask diff
     cargo xtask records
 
 # Rust: formatting.
