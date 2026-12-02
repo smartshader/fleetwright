@@ -157,7 +157,7 @@ pub fn check_package(label: &str, deps: &[Dep], entry: &Table) -> Vec<String> {
     violations
 }
 
-fn section<'a>(table: &'a Table, path: &[&str]) -> Option<&'a Table> {
+pub fn section<'a>(table: &'a Table, path: &[&str]) -> Option<&'a Table> {
     path.iter()
         .try_fold(table, |t, key| t.get(*key).and_then(Value::as_table))
 }

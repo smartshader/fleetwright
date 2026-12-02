@@ -1,17 +1,20 @@
 //! `cargo xtask records`: a new crate, dependency or migration adds or cites a
 //! decision record.
 
-use crate::deps::{cargo_deps, npm_deps};
+use crate::deps::{cargo_deps, npm_deps, section};
 use crate::git::Change;
 use crate::json;
 use anyhow::{Context as _, Result};
 use std::collections::BTreeSet;
 use std::path::Path;
+use toml::Table;
 
 const DECISIONS: &str = "docs/architecture/decisions";
 
 /// Dependency names in a Cargo or npm manifest's text; none if the file does not exist.
-fn dep_names(path: &str, text: &str) -> Result<BTreeSet<String>> {
+/// `workspace` is the text of the root `Cargo.toml` that goes with it, whose
+/// `[workspace.dependencies]` table names what `workspace = true` inherits.
+fn dep_names(path: &str, text: &str, workspace: &str) -> Result<BTreeSet<String>> {
     if text.trim().is_empty() {
         return Ok(BTreeSet::new());
     }
@@ -19,13 +22,18 @@ fn dep_names(path: &str, text: &str) -> Result<BTreeSet<String>> {
         npm_deps(&json::parse(text).with_context(|| format!("parsing {path}"))?)
     } else {
         let manifest = text.parse().with_context(|| format!("parsing {path}"))?;
-        cargo_deps(&manifest, &toml::Table::new())
+        let workspace: Table = workspace.parse().context("parsing Cargo.toml")?;
+        let inherited = section(&workspace, &["workspace", "dependencies"]);
+        cargo_deps(&manifest, inherited.unwrap_or(&Table::new()))
     };
     Ok(deps.into_iter().map(|d| d.name).collect())
 }
 
-/// What the change adds that needs a decision record.
-fn additions(change: &Change) -> Result<Vec<String>> {
+/// What the change adds that needs a decision record. `workspace` is the
+/// text of the root `Cargo.toml` now.
+fn additions(change: &Change, workspace: &str) -> Result<Vec<String>> {
+    let root = change.files.iter().find(|f| f.path == "Cargo.toml");
+    let workspace_before = root.map_or(workspace, |f| f.before.as_str());
     let mut found = Vec::new();
     for file in &change.files {
         let path = file.path.as_str();
@@ -37,8 +45,8 @@ fn additions(change: &Change) -> Result<Vec<String>> {
             found.push(format!("new migration {path}"));
         }
         if name == "Cargo.toml" || name == "package.json" {
-            let old = dep_names(path, &file.before)?;
-            for dep in dep_names(path, &file.after)?.difference(&old) {
+            let old = dep_names(path, &file.before, workspace_before)?;
+            for dep in dep_names(path, &file.after, workspace)?.difference(&old) {
                 found.push(format!("new dependency `{dep}` in {path}"));
             }
         }
@@ -87,7 +95,13 @@ pub fn run(root: &Path, change: &Change) -> Result<Vec<String>> {
     let cited = citations(&change.messages)
         .iter()
         .any(|n| existing.iter().any(|e| e.starts_with(&format!("{n}-"))));
-    Ok(check(&additions(change)?, added || cited))
+    let manifest = root.join("Cargo.toml");
+    let workspace = if manifest.is_file() {
+        std::fs::read_to_string(&manifest).context("reading Cargo.toml")?
+    } else {
+        String::new()
+    };
+    Ok(check(&additions(change, &workspace)?, added || cited))
 }
 
 #[cfg(test)]
@@ -118,11 +132,11 @@ mod tests {
 
     #[test]
     fn reads_dependency_names_from_both_manifest_kinds() {
-        let cargo = dep_names("a/Cargo.toml", "[dependencies]\nserde = \"1\"\n").unwrap();
+        let cargo = dep_names("a/Cargo.toml", "[dependencies]\nserde = \"1\"\n", "").unwrap();
         assert_eq!(cargo.into_iter().collect::<Vec<_>>(), ["serde"]);
-        let npm = dep_names("package.json", r#"{"devDependencies": {"vite": "1"}}"#).unwrap();
+        let npm = dep_names("package.json", r#"{"devDependencies": {"vite": "1"}}"#, "").unwrap();
         assert_eq!(npm.into_iter().collect::<Vec<_>>(), ["vite"]);
-        assert!(dep_names("Cargo.toml", "").unwrap().is_empty());
+        assert!(dep_names("Cargo.toml", "", "").unwrap().is_empty());
     }
 
     #[test]
@@ -153,6 +167,26 @@ mod tests {
             assert!(found.iter().any(|v| v.starts_with(expected)), "{expected}");
         }
         assert_eq!(found.len(), 4, "{found:?}");
+    }
+
+    #[test]
+    fn inheriting_a_renamed_dependency_is_not_a_new_one() {
+        let shared = |package: &str| {
+            format!(
+                "[workspace.dependencies]\ncodec = {{ package = \"{package}\", version = \"1\" }}\n"
+            )
+        };
+        let own = "[dependencies]\ncodec = { package = \"serde\", version = \"1\" }\n";
+        let repo = Repo::new(&[("Cargo.toml", &shared("serde")), (MANIFEST, own)]);
+        repo.write(MANIFEST, "[dependencies]\ncodec = { workspace = true }\n");
+        assert_eq!(violations(&repo), Vec::<String>::new());
+        repo.write("Cargo.toml", &shared("rand"));
+        let found = violations(&repo);
+        for manifest in ["Cargo.toml", MANIFEST] {
+            let expected = format!("new dependency `rand` in {manifest} ");
+            assert!(found.iter().any(|v| v.starts_with(&expected)), "{found:?}");
+        }
+        assert_eq!(found.len(), 2, "{found:?}");
     }
 
     #[test]

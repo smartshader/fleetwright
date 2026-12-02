@@ -1,6 +1,6 @@
 //! Finds lint suppressions, tests and skipped tests in source text.
 
-use crate::lex::{self, Lang};
+use crate::lex::{self, Lang, Lexed};
 
 const TS_DIRECTIVES: [&str; 3] = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
 /// Directives that can name the rules they switch off.
@@ -51,6 +51,7 @@ pub fn is_rust(path: &str) -> bool {
 /// The rules `text` suppresses, one item per occurrence.
 pub fn suppressions(path: &str, text: &str) -> Vec<String> {
     if !is_rust(path) {
+        let text = directive_text(path, text);
         return text.lines().flat_map(comment_rules).collect();
     }
     attributes(&lex::code(text, Lang::Rust))
@@ -79,18 +80,25 @@ pub fn tests(path: &str, text: &str) -> Vec<String> {
     attributes(&code)
         .iter()
         .filter(|attr| attr.name == "test" || attr.name.ends_with("::test"))
-        .filter_map(|attr| {
-            let (_, rest) = code.get(attr.end..)?.split_once("fn ")?;
-            let name = rest.split(|c| !is_ident(c)).next()?;
-            Some(name.to_owned())
-        })
+        .filter_map(|attr| fn_after(&code, attr))
         .collect()
 }
 
-/// How many Rust tests `text` marks as ignored.
-pub fn ignored(text: &str) -> usize {
-    let attrs = attributes(&lex::code(text, Lang::Rust));
-    attrs.iter().filter(|attr| attr.name == "ignore").count()
+/// The name of the function `attr` is written on.
+fn fn_after(code: &str, attr: &Attr) -> Option<String> {
+    let (_, rest) = code.get(attr.end..)?.split_once("fn ")?;
+    let name = rest.split(|c| !is_ident(c)).next()?;
+    Some(name.to_owned())
+}
+
+/// The Rust tests `text` marks as ignored, by function name.
+pub fn ignored(text: &str) -> Vec<String> {
+    let code = lex::code(text, Lang::Rust);
+    let attrs = attributes(&code).into_iter();
+    attrs
+        .filter(|attr| attr.name == "ignore")
+        .map(|attr| fn_after(&code, &attr).unwrap_or_default())
+        .collect()
 }
 
 /// The TypeScript or JavaScript test calls in `text` that skip, isolate or
@@ -108,14 +116,15 @@ pub fn skips(text: &str) -> Vec<String> {
 /// Every test call in `text`. Comments, strings and regexes are blanked
 /// first, so a call that is only written about is not one.
 fn calls(text: &str) -> Vec<Call> {
-    let (code, text) = lex::split(text, Lang::Script);
-    let words = words(&code).into_iter();
+    let lexed = lex::split(text, Lang::Script);
+    let code = lexed.code.as_str();
+    let words = words(code).into_iter();
     words
         .filter(|(name, _)| TEST_FNS.contains(name) || SKIP_ALIASES.contains(name))
         .filter_map(|(name, rest)| {
             let at = code.len() - rest.len();
             let declared = code[..at - name.len()].trim_end().ends_with("function");
-            call(&text, &code, name, at).filter(|_| !declared)
+            call(&lexed, name, at).filter(|_| !declared)
         })
         .collect()
 }
@@ -123,12 +132,15 @@ fn calls(text: &str) -> Vec<Call> {
 /// Reads the chain after a test function's name at `at`, as in
 /// `.skip.each<Row>([1])('title', f)`. The last call in the chain takes the
 /// title. Unknown names are kept: `describe.shuffle.skip` still skips.
-fn call(text: &str, code: &str, name: &str, mut at: usize) -> Option<Call> {
+/// Whitespace may sit between any two parts, as in `it.skip ('title', f)`.
+fn call(lexed: &Lexed, name: &str, mut at: usize) -> Option<Call> {
+    let (text, code) = (lexed.uncommented.as_str(), lexed.code.as_str());
     let mut modifiers: Vec<String> = Vec::new();
     let mut chain = String::new();
     let mut title = None;
     let mut condition_next = false;
     loop {
+        at = code.len() - code[at..].trim_start().len();
         let rest = &code[at..];
         if let Some((modifier, len)) = link(rest) {
             chain.push('.');
@@ -142,7 +154,7 @@ fn call(text: &str, code: &str, name: &str, mut at: usize) -> Option<Call> {
             let close = at + 1 + closing(&code[at + 1..], ')')?;
             let first = closing(&code[at + 1..close], ',').map_or(close, |comma| at + 1 + comma);
             if std::mem::take(&mut condition_next) {
-                chain.push_str(&compact(&text[at..=close]));
+                chain.push_str(&compact(&text[at..=close], &lexed.literal[at..=close]));
             }
             title = Some(text[at + 1..first].trim().to_owned());
             at = close + 1;
@@ -161,22 +173,26 @@ fn call(text: &str, code: &str, name: &str, mut at: usize) -> Option<Call> {
 }
 
 /// A `.name` link at the start of `rest`: the name and how much was read.
-/// Prettier breaks a long chain before a dot, never before a bracket.
 fn link(rest: &str) -> Option<(&str, usize)> {
-    let after = rest.trim_start().strip_prefix('.')?;
+    let after = rest.strip_prefix('.')?.trim_start();
     let len = after.find(|c| !is_ident(c)).unwrap_or(after.len());
     (len > 0).then(|| (&after[..len], rest.len() - after.len() + len))
 }
 
 /// `text` without whitespace or a comma before a closing bracket, so that
-/// reformatting a condition does not make it a different one.
-fn compact(text: &str) -> String {
+/// reformatting a condition does not make it a different one. The inside of
+/// a literal, marked in `literal`, is kept as written: there a space counts.
+fn compact(text: &str, literal: &[bool]) -> String {
     let mut out = String::new();
-    for c in text.chars().filter(|c| !c.is_whitespace()) {
-        if matches!(c, ')' | ']' | '}') && out.ends_with(',') {
-            out.pop();
+    for (at, c) in text.char_indices() {
+        if literal[at] {
+            out.push(c);
+        } else if !c.is_whitespace() {
+            if matches!(c, ')' | ']' | '}') && out.ends_with(',') {
+                out.pop();
+            }
+            out.push(c);
         }
-        out.push(c);
     }
     out
 }
@@ -184,7 +200,8 @@ fn compact(text: &str) -> String {
 /// The length of the type arguments at the start of `rest`, as in `<Row>(`.
 /// The rule: they run from `<` to the `>` that matches it, where the `>` of
 /// an arrow closes nothing. A `;` outside an object type means the `<` was a
-/// comparison, and so does anything but a call or a template after the `>`.
+/// comparison, and so do `&&`, `||` and anything but a call or a template
+/// after the `>`.
 fn type_arguments(rest: &str) -> Option<usize> {
     if !rest.starts_with('<') {
         return None;
@@ -198,11 +215,13 @@ fn type_arguments(rest: &str) -> Option<usize> {
             '{' => braces += 1,
             '}' => braces = braces.saturating_sub(1),
             ';' if braces == 0 => return None,
+            '&' | '|' if previous == c => return None,
             _ => {}
         }
         if angles == 0 {
             let len = at + 1;
-            return rest[len..].starts_with(['(', '`']).then_some(len);
+            let next = rest[len..].trim_start();
+            return next.starts_with(['(', '`']).then_some(len);
         }
         previous = c;
     }
@@ -227,6 +246,29 @@ fn words(text: &str) -> Vec<(&str, &str)> {
         previous = c;
     }
     found
+}
+
+/// The parts of a script file that can hold a directive: its comments. Markup
+/// is not script, and a quote in its text would hide the comments after it,
+/// so it is kept whole: all of a JSX file, and a Svelte file outside its
+/// `<script>` blocks.
+fn directive_text(path: &str, text: &str) -> String {
+    if path.ends_with(".tsx") || path.ends_with(".jsx") {
+        return text.to_owned();
+    }
+    if !path.ends_with(".svelte") {
+        return lex::split(text, Lang::Script).comments;
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("<script") {
+        let (markup, script) = rest.split_at(open);
+        let (script, after) = script.split_at(script.find("</script").unwrap_or(script.len()));
+        out.push_str(markup);
+        out.push_str(&lex::split(script, Lang::Script).comments);
+        rest = after;
+    }
+    out + rest
 }
 
 /// The rules one line of TypeScript, JavaScript or Svelte suppresses.
@@ -359,8 +401,8 @@ pub mod tests {
     fn looks_inside_cfg_attr() {
         let text = attr("cfg_attr(all(), allow(dead_code, reason = \"x\"))");
         assert_eq!(suppressions("a.rs", &text), ["dead_code"]);
-        assert_eq!(ignored(&attr("cfg_attr(all(), ignore)")), 1);
-        assert_eq!(ignored(&attr("cfg_attr(test, derive(Debug))")), 0);
+        assert_eq!(ignored(&attr("cfg_attr(all(), ignore)")).len(), 1);
+        assert!(ignored(&attr("cfg_attr(test, derive(Debug))")).is_empty());
     }
 
     #[test]
@@ -387,6 +429,42 @@ pub mod tests {
             ["a11y_autofocus"]
         );
         assert!(rules("const x = 1;").is_empty());
+    }
+
+    #[test]
+    fn a_directive_in_a_script_string_is_not_a_suppression() {
+        let quoted = "const example = \"// @ts-ignore\";\nconst other = '/* eslint-disable */';\n\
+                      const pattern = /@ts-nocheck/;\n";
+        let block = format!("<script lang=\"ts\">\n{quoted}</script>\n<p>text</p>\n");
+        for (path, text) in [("a.ts", quoted), ("a.mjs", quoted), ("a.svelte", &block)] {
+            assert!(suppressions(path, text).is_empty(), "{path}");
+            let real = format!("{text}// @ts-ignore\n");
+            assert_eq!(suppressions(path, &real), ["@ts-ignore"], "{path}");
+        }
+        for (path, text) in [
+            (
+                "a.ts",
+                "f('a'); /* @ts-ignore */ g(\"b\"); // eslint-disable-line no-alert",
+            ),
+            (
+                "a.ts",
+                "const s = `${\n  // @ts-ignore\n  a.b\n}`; // @ts-nocheck",
+            ),
+            (
+                "a.svelte",
+                "<p>don't</p> <!-- svelte-ignore a11y -->{/* @ts-ignore */ a}",
+            ),
+            (
+                "a.svelte",
+                "<script>\n  let a = '</p>'; // @ts-ignore\n</script>\n<p>it's</p>\n<!-- svelte-ignore a11y -->",
+            ),
+            (
+                "a.tsx",
+                "<p>don't</p> {/* @ts-ignore */ a} {/* eslint-disable-line a11y */}",
+            ),
+        ] {
+            assert_eq!(suppressions(path, text).len(), 2, "{path}: {text}");
+        }
     }
 
     #[test]
@@ -488,10 +566,22 @@ pub mod tests {
             "u.replace(/\\/*$/, ''); it.only('x', f) /* c */",
             "const re = /^https:\\/\\//; it.only('x', f)",
             "const tick = /`/g; it.only('x', f); const t = `y`;",
+            "it.skip ('x', f)",
+            "it.only ('y', f)",
+            "it.skip\n  ('x', f)",
+            "it . skip <Ctx> ('x', f)",
+            "it.skip.each ([1]) ('x', f)",
+            "test.skip.each `\n  a\n  ${1}\n` ('x', f)",
+            "it.skip /* why */ ('x', f)",
         ] {
             assert_eq!(skips(line).len(), 1, "{line}");
         }
         assert_eq!(skips("it.skip.each([1])('x', f)"), ["it.skip.each 'x'"]);
+        assert_eq!(skips("it.skip.each ([1]) ('x', f)"), ["it.skip.each 'x'"]);
+        assert_eq!(
+            tests("a.ts", "it ('x', f);\ntest.each (rows) ('y', f);"),
+            ["'x'", "'y'"]
+        );
     }
 
     #[test]
@@ -513,6 +603,16 @@ pub mod tests {
             skips("it.skipIf(os === 'win')('x', f)"),
             skips("it.skipIf(os === 'mac')('x', f)")
         );
+        for (spaced, joined) in [
+            ("os === 'win 32'", "os === 'win32'"),
+            ("os === \"win 32\"", "os === \"win32\""),
+            ("os === `win\n32`", "os === `win32`"),
+            ("/win 32/.test(os)", "/win32/.test(os)"),
+        ] {
+            let skip = |condition: &str| skips(&format!("it.skipIf({condition})('x', f)"));
+            assert_ne!(skip(spaced), skip(joined), "{spaced}");
+            assert_eq!(skip(spaced), skip(&format!("\n  {spaced},\n")), "{spaced}");
+        }
     }
 
     #[test]
@@ -537,6 +637,8 @@ pub mod tests {
             "it < 3; n > (2);",
             "if (it < 3 && n > 2) (f)();",
             "it<Row>;",
+            "if (it < 3 && n > (2)) {}",
+            "if (it < 3 || n > (2)) {}",
         ] {
             assert!(tests("a.test.ts", text).is_empty(), "{text}");
         }
