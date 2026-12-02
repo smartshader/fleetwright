@@ -11,6 +11,7 @@ A unit of work created from one forge issue.
 | `id` | Task identifier |
 | `repo` | The repository the issue belongs to |
 | `issue` | The issue number on the forge |
+| `depends_on` | The issues that must be finished before this task may start |
 | `work_type` | `Design` or `Implementation` |
 | `model` | The model the agent must use, taken from the issue |
 | `state` | See below |
@@ -19,17 +20,21 @@ A unit of work created from one forge issue.
 ### Task states
 
 ```
-Queued -> Claimed -> Running -> AwaitingReview -> Done
-   ^                    |              |
-   |                    v              v
-   +---- Requeued <-----+--------------+
-                        |
-                        v
-                      Failed
+Blocked -> Queued -> Claimed -> Running -> AwaitingReview -> Done
+              ^                    |              |
+              |                    v              v
+              +---- Requeued <-----+--------------+
+                                   |
+                                   v
+                                 Failed
 ```
+
+A task is created `Blocked` if any issue it depends on is still open, and
+`Queued` otherwise.
 
 | From | To | When |
 |---|---|---|
+| `Blocked` | `Queued` | The last issue it depends on is closed |
 | `Queued` | `Claimed` | The scheduler claims it |
 | `Claimed` | `Running` | The sandbox reports the run started |
 | `Claimed` | `Requeued` | The run could not be started, and retries remain |
@@ -62,13 +67,15 @@ A run moves forward only: `Starting -> Running -> Succeeded | Failed | TimedOut`
 
 ## Limits in the MVP
 
-Two numbers, both configuration:
+Three numbers, all configuration:
 
 - `max_attempts`: runs allowed per task before it fails.
 - `max_review_rounds`: times review feedback may re-queue a task.
+- `max_active_tasks`: tasks that may be claimed, running or awaiting review at
+  once. Starts at 1. The scheduler claims nothing while at the limit.
 
-The sandbox's own job timeout stops a stuck run. There are no token, spend or
-concurrency limits in the MVP.
+The sandbox's own job timeout stops a stuck run. There are no token or spend
+limits in the MVP.
 
 ## Rules
 

@@ -7,7 +7,7 @@ Only `plugins/store-postgres` contains SQL. Everything else reaches data through
 
 | Table | Holds | Written by (use case) | Read by |
 |---|---|---|---|
-| `tasks` | One row per task, with its state | Intake from forge events, scheduler, review loop | Scheduler, API |
+| `tasks` | One row per task, with its state and the issues it depends on | Intake from forge events, scheduler, review loop | Scheduler, API |
 | `runs` | One row per attempt | Scheduler, run ingest | Scheduler, API |
 | `run_events` | Append-only trace events | Run ingest | API, later analytics |
 | `forge_deliveries` | Webhook delivery identifiers already handled | Intake from forge events | Intake from forge events |

@@ -13,13 +13,18 @@ Talks to the code host.
 | Operation | Purpose |
 |---|---|
 | `verify_delivery(headers, body)` | Check a webhook signature and turn the payload into a `ForgeEvent`. Rejects anything unsigned or wrongly signed. |
-| `fetch_issue(issue_ref)` | Read an issue's title, body and labels. |
+| `fetch_issue(issue_ref)` | Read an issue's title, body, labels, milestone, author role and the issues it depends on. |
+| `eligible_issues(repo)` | List open issues in the active milestone that carry a model label and were written by a maintainer. |
 | `open_pull_request(new_pull_request)` | Open a pull request from a task branch, linked to its issue. |
 | `post_status(issue_ref, status)` | Comment on the issue: started, pull request opened, failed with reason. |
 
-`ForgeEvent` is one of: issue labelled, check failed on a pull request, review
-comment on a pull request, pull request merged or closed. Anything else is
-ignored.
+`ForgeEvent` is one of: issue opened or changed, issue closed, check failed on
+a pull request, review comment on a pull request, pull request merged or
+closed. Anything else is ignored.
+
+How a forge records dependencies is the plugin's business. The GitHub plugin
+reads the issue numbers under a `## Depends on` heading. The core only sees a
+list of issue references.
 
 ### SandboxPort
 

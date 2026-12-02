@@ -1,0 +1,96 @@
+# Dispatcher.
+#
+# Starts work on issues by itself. After every merge to main and every closed
+# issue, it looks for open issues in the active milestone whose dependencies
+# are all closed, and starts the agent on the next one by adding `run-agent`.
+#
+# The owner's only routine action is approving merges.
+#
+# A stand-in for the product's own scheduler. Remove with bootstrap-agent.yml
+# once the product works on its own repository (#16).
+name: Dispatch ready issues
+
+on:
+  push:
+    branches: [main]
+  issues:
+    types: [closed, unlabeled]
+  workflow_dispatch:
+
+permissions: {}
+
+# One dispatcher at a time, so two runs never start the same issue.
+concurrency:
+  group: dispatch-ready
+  cancel-in-progress: false
+
+env:
+  # Milestone whose issues may start automatically.
+  ACTIVE_MILESTONE: MVP
+  # How many issues may be in progress at once.
+  MAX_ACTIVE: "1"
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the next ready issues
+        env:
+          # The owner's token: labels it adds trigger the agent workflow.
+          GH_TOKEN: ${{ secrets.FORGE_TOKEN }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          active=$(gh api "repos/$REPO/issues?state=open&labels=run-agent&per_page=100" \
+            --jq '[.[] | select(.pull_request | not)] | length')
+          echo "In progress: $active (limit $MAX_ACTIVE)"
+          if [ "$active" -ge "$MAX_ACTIVE" ]; then
+            echo "At the limit. Nothing to start."
+            exit 0
+          fi
+
+          milestone=$(gh api "repos/$REPO/milestones?state=open&per_page=100" \
+            --jq ".[] | select(.title == \"$ACTIVE_MILESTONE\") | .number")
+          if [ -z "$milestone" ]; then
+            echo "No open milestone named $ACTIVE_MILESTONE."
+            exit 0
+          fi
+
+          # Candidates, lowest number first: written by the owner, carrying a
+          # model label, and not started, failed or held.
+          candidates=$(gh api "repos/$REPO/issues?state=open&milestone=$milestone&per_page=100&sort=created&direction=asc" \
+            --jq "[.[]
+              | select(.pull_request | not)
+              | select(.user.login == \"$OWNER\")
+              | select([.labels[].name] | any(startswith(\"model: \")))
+              | select([.labels[].name] | any(. == \"run-agent\" or . == \"agent: failed\" or . == \"blocked\") | not)
+              | .number] | sort | .[]")
+
+          for n in $candidates; do
+            # Dependencies are the issue numbers listed under "## Depends on".
+            deps=$(gh api "repos/$REPO/issues/$n" --jq '.body // ""' \
+              | awk '/^## Depends on/{f=1; next} /^## /{f=0} f' \
+              | grep -oE '#[0-9]+' | tr -d '#' | sort -un || true)
+
+            ready=true
+            for d in $deps; do
+              state=$(gh api "repos/$REPO/issues/$d" --jq '.state')
+              if [ "$state" != "closed" ]; then
+                echo "#$n waits on #$d"
+                ready=false
+                break
+              fi
+            done
+
+            if [ "$ready" = true ]; then
+              echo "Starting #$n"
+              gh api -X POST "repos/$REPO/issues/$n/labels" -f "labels[]=run-agent" --silent
+              active=$((active + 1))
+              if [ "$active" -ge "$MAX_ACTIVE" ]; then
+                break
+              fi
+            fi
+          done
