@@ -108,14 +108,14 @@ pub fn skips(text: &str) -> Vec<String> {
 /// Every test call in `text`. Comments, strings and regexes are blanked
 /// first, so a call that is only written about is not one.
 fn calls(text: &str) -> Vec<Call> {
-    let code = lex::code(text, Lang::Script);
+    let (code, text) = lex::split(text, Lang::Script);
     let words = words(&code).into_iter();
     words
         .filter(|(name, _)| TEST_FNS.contains(name) || SKIP_ALIASES.contains(name))
         .filter_map(|(name, rest)| {
             let at = code.len() - rest.len();
             let declared = code[..at - name.len()].trim_end().ends_with("function");
-            call(text, &code, name, at).filter(|_| !declared)
+            call(&text, &code, name, at).filter(|_| !declared)
         })
         .collect()
 }
@@ -142,7 +142,7 @@ fn call(text: &str, code: &str, name: &str, mut at: usize) -> Option<Call> {
             let close = at + 1 + closing(&code[at + 1..], ')')?;
             let first = closing(&code[at + 1..close], ',').map_or(close, |comma| at + 1 + comma);
             if std::mem::take(&mut condition_next) {
-                chain.extend(text[at..=close].split_whitespace());
+                chain.push_str(&compact(&text[at..=close]));
             }
             title = Some(text[at + 1..first].trim().to_owned());
             at = close + 1;
@@ -168,20 +168,39 @@ fn link(rest: &str) -> Option<(&str, usize)> {
     (len > 0).then(|| (&after[..len], rest.len() - after.len() + len))
 }
 
+/// `text` without whitespace or a comma before a closing bracket, so that
+/// reformatting a condition does not make it a different one.
+fn compact(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        if matches!(c, ')' | ']' | '}') && out.ends_with(',') {
+            out.pop();
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The length of the type arguments at the start of `rest`, as in `<Row>(`.
+/// The rule: they run from `<` to the `>` that matches it, where the `>` of
+/// an arrow closes nothing. A `;` outside an object type means the `<` was a
+/// comparison, and so does anything but a call or a template after the `>`.
 fn type_arguments(rest: &str) -> Option<usize> {
-    let mut depth = 0usize;
+    if !rest.starts_with('<') {
+        return None;
+    }
+    let (mut angles, mut braces) = (0usize, 0usize);
     let mut previous = ' ';
     for (at, c) in rest.char_indices() {
         match c {
-            '<' => depth += 1,
-            // The `>` of an arrow in a function type closes nothing.
-            '>' if previous != '=' => depth = depth.saturating_sub(1),
-            ';' => return None,
-            _ if depth == 0 => return None,
+            '<' => angles += 1,
+            '>' if previous != '=' => angles = angles.saturating_sub(1),
+            '{' => braces += 1,
+            '}' => braces = braces.saturating_sub(1),
+            ';' if braces == 0 => return None,
             _ => {}
         }
-        if depth == 0 {
+        if angles == 0 {
             let len = at + 1;
             return rest[len..].starts_with(['(', '`']).then_some(len);
         }
@@ -476,11 +495,59 @@ pub mod tests {
     }
 
     #[test]
+    fn reformatting_a_skip_condition_does_not_change_it() {
+        let one_line = skips("it.skipIf(win || ci || musl)('x', f)");
+        assert_eq!(one_line, ["it.skipIf(win||ci||musl) 'x'"]);
+        for text in [
+            "it.skipIf(\n  win ||\n    ci ||\n    musl,\n)('x', f)",
+            "it.skipIf(win || /* linux only */ ci || musl)('x', f)",
+            "it.skipIf(\n  // not on these\n  win || ci || musl,\n)(\n  // title\n  'x',\n  f,\n)",
+        ] {
+            assert_eq!(skips(text), one_line, "{text}");
+        }
+        assert_eq!(
+            skips("it.skipIf(on([a, b,], { c, }))('x', f)"),
+            skips("it.skipIf(on([a, b], { c }))('x', f)")
+        );
+        assert_ne!(
+            skips("it.skipIf(os === 'win')('x', f)"),
+            skips("it.skipIf(os === 'mac')('x', f)")
+        );
+    }
+
+    #[test]
+    fn reads_type_arguments_up_to_their_closing_bracket() {
+        for (args, title) in [
+            ("<Row>", "'a'"),
+            ("<{ a: string; b: number }>", "'b'"),
+            (
+                "<{\n  a: string;\n  b: { c: number; d: Array<string> };\n}>",
+                "'c'",
+            ),
+            ("<Map<string, Array<number>>>", "'d'"),
+            ("<[a: number, f: (x: number) => void]>", "'e'"),
+            ("<{ f: (x: number) => Promise<void>; g: 'a;b' }>", "'f'"),
+            ("<'x' | 'y', Row[]>", "'g'"),
+        ] {
+            let text = format!("it.each{args}(rows)({title}, f);\nit.skip{args}({title}, f);\n");
+            assert_eq!(tests("a.ts", &text), [title, title], "{args}");
+            assert_eq!(skips(&text).len(), 1, "{args}");
+        }
+        for text in [
+            "it < 3; n > (2);",
+            "if (it < 3 && n > 2) (f)();",
+            "it<Row>;",
+        ] {
+            assert!(tests("a.test.ts", text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
     fn a_skip_condition_is_part_of_the_skip() {
         assert_eq!(skips("it.runIf(isCI)('x', f)"), ["it.runIf(isCI) 'x'"]);
         assert_eq!(
             skips("test.skipIf(\n  os === 'win',\n)('x', f)"),
-            ["test.skipIf(os==='win',) 'x'"]
+            ["test.skipIf(os==='win') 'x'"]
         );
     }
 }

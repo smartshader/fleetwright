@@ -307,6 +307,32 @@ mod tests {
     }
 
     #[test]
+    fn reflowing_a_skip_condition_is_not_a_new_skip() {
+        let path = "web/src/a.test.ts";
+        let before = "it.skipIf(win || ci || musl)('x', f);\n";
+        let after = "describe('s', () => {\n  it.skipIf(\n    win ||\n      ci ||\n      musl,\n  )('x', f);\n});\n";
+        assert_eq!(
+            check(&[file(path, before, after)], &[]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn inlining_a_type_argument_is_not_a_removal() {
+        let path = "web/src/a.test.ts";
+        let before = "it.each<Row>(rows)('p', f);\n";
+        let after = "it.each<{ a: string; b: number }>(rows)('p', f);\n";
+        assert_eq!(
+            check(&[file(path, before, after)], &[]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            check(&[file(path, after, "")], &[]),
+            [format!("{path}: test removed: `'p'`")]
+        );
+    }
+
+    #[test]
     fn a_regex_hides_neither_a_skip_nor_a_test() {
         let path = "web/src/a.test.ts";
         let test = "it('x', f);\n";
@@ -317,6 +343,21 @@ mod tests {
         );
         let only = format!("{cleaned}it.only('y', f);\n");
         assert_eq!(check(&[file(path, &cleaned, &only)], &[]).len(), 1);
+        for line in [
+            "const r = i++ / b; // the ` char\n",
+            "if (a) /`/.test(s);\n",
+        ] {
+            let above = format!("{line}{test}");
+            assert_eq!(
+                check(&[file(path, test, &above)], &[]),
+                Vec::<String>::new(),
+                "{line}"
+            );
+            let only = format!("{above}it.only('y', f);\n");
+            assert_eq!(check(&[file(path, &above, &only)], &[]).len(), 1, "{line}");
+        }
+        let quoted = "if (enabled) /it.skip(foo)/.test(input);\n";
+        assert_eq!(check(&[file(path, "", quoted)], &[]), Vec::<String>::new());
     }
 
     #[test]

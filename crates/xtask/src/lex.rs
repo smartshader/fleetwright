@@ -11,22 +11,36 @@ pub enum Lang {
 /// `text` with every comment and the inside of every string and char literal
 /// replaced by spaces. Offsets and line breaks stay where they were.
 pub fn code(text: &str, lang: Lang) -> String {
+    split(text, lang).0
+}
+
+/// `text` as code, and `text` with only its comments replaced by spaces.
+pub fn split(text: &str, lang: Lang) -> (String, String) {
     let bytes = text.as_bytes();
-    let mut out = bytes.to_vec();
+    let mut code = bytes.to_vec();
+    let mut uncommented = bytes.to_vec();
     let mut at = 0;
     while at < bytes.len() {
-        let Some((from, to, next)) = literal(bytes, &out[..at], at, lang) else {
+        let Some((from, to, next)) = literal(bytes, &code[..at], at, lang) else {
             at += 1;
             continue;
         };
-        for byte in &mut out[from..to.min(bytes.len())] {
-            if *byte != b'\n' {
-                *byte = b' ';
-            }
+        let span = from..to.min(bytes.len());
+        blank(&mut code[span.clone()]);
+        // A comment is blanked from its first byte, a literal keeps its quotes.
+        if from == at {
+            blank(&mut uncommented[span]);
         }
         at = next.max(at + 1);
     }
-    String::from_utf8_lossy(&out).into_owned()
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (text(&code), text(&uncommented))
+}
+
+fn blank(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut().filter(|byte| **byte != b'\n') {
+        *byte = b' ';
+    }
 }
 
 /// The comment or literal starting at `at`: the span to blank, and where to
@@ -106,36 +120,94 @@ const BEFORE_REGEX: [&[u8]; 13] = [
     b"return", b"typeof", b"case", b"in", b"of", b"delete", b"void", b"throw", b"new", b"else",
     b"do", b"yield", b"await",
 ];
+/// Statements whose bracketed head is followed by a statement, not an operator.
+const BEFORE_HEAD: [&[u8]; 4] = [b"if", b"while", b"for", b"with"];
 
 fn in_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
+}
+
+/// The name `bytes` ends with, and what comes before it.
+fn last_word(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let bytes = bytes.trim_ascii_end();
+    let start = bytes
+        .iter()
+        .rposition(|b| !in_name(*b))
+        .map_or(0, |at| at + 1);
+    let (head, word) = bytes.split_at(start);
+    (word, head)
+}
+
+/// What comes before the bracket that the `)` after `head` closes.
+fn before_group(head: &[u8]) -> &[u8] {
+    let mut depth = 1usize;
+    for (at, byte) in head.iter().enumerate().rev() {
+        match byte {
+            b')' => depth += 1,
+            b'(' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return &head[..at];
+        }
+    }
+    &[]
+}
+
+/// Whether the blanked code in `before` ends a value, so that a slash after
+/// it divides. The rule, by the last thing before the slash:
+/// - a name or number divides, except a keyword such as `return` that is not
+///   a property;
+/// - `)` divides, except when it closes the head of `if`, `while`, `for` or `with`;
+/// - `]`, `}`, a closing quote and `<` (a closing tag) divide;
+/// - `++` and `--` divide, as does a `!` written straight after a value;
+/// - anything else, an operator or an opening bracket, is followed by a regex.
+///
+/// `}` cannot be told apart without a parser: it also ends a block, after
+/// which a statement may start with a regex. Division is chosen because
+/// `/>` and object literals are far more common there.
+fn ends_value(before: &[u8]) -> bool {
+    let before = before.trim_ascii_end();
+    let Some((&last, head)) = before.split_last() else {
+        return false;
+    };
+    match last {
+        b')' => !BEFORE_HEAD.contains(&last_word(before_group(head)).0),
+        b']' | b'}' | b'<' | b'\'' | b'"' | b'`' => true,
+        b'+' | b'-' => head.last() == Some(&last),
+        b'!' => head
+            .last()
+            .is_some_and(|b| in_name(*b) || matches!(b, b')' | b']')),
+        _ if in_name(last) => {
+            let (word, head) = last_word(before);
+            !BEFORE_REGEX.contains(&word) || head.last() == Some(&b'.')
+        }
+        _ => false,
+    }
 }
 
 /// A regex literal whose opening slash is at `at`, or nothing if the slash
 /// divides. Read whole, so a `//`, `/*`, quote or backtick inside one does
 /// not start a comment or a string.
 fn regex(bytes: &[u8], seen: &[u8], at: usize) -> Option<(usize, usize, usize)> {
-    let before = seen.trim_ascii_end();
-    let opens = match before.last() {
-        None => true,
-        Some(last) if in_name(*last) => {
-            let word = before
-                .iter()
-                .rposition(|b| !in_name(*b))
-                .map_or(0, |at| at + 1);
-            BEFORE_REGEX.contains(&&before[word..])
-        }
-        // A value or a closing tag ends here, so the slash is not a regex.
-        Some(last) => !b")]}<'\"`".contains(last),
-    };
+    // Svelte closes a block with `{/if}`, which is not a regex either.
+    let rest = &bytes[at + 1..];
+    let name = rest.iter().take_while(|b| b.is_ascii_lowercase()).count();
+    let closes_block = seen.last() == Some(&b'{') && rest.get(name) == Some(&b'}');
+    if ends_value(seen) || closes_block {
+        return None;
+    }
     let mut in_class = false;
     let mut end = at + 1;
-    while opens && end < bytes.len() {
+    while end < bytes.len() {
         match bytes[end] {
             b'\\' => end += 1,
             b'\n' => return None,
             b'[' => in_class = true,
             b']' => in_class = false,
+            // A regex is never followed by a comment's second character, so
+            // this slash starts a comment and the first one divided.
+            b'/' if !in_class && matches!(bytes.get(end + 1), Some(b'/' | b'*')) => return None,
             b'/' if !in_class => return Some((at + 1, end, end + 1)),
             _ => {}
         }
@@ -202,6 +274,68 @@ mod tests {
         ] {
             assert_eq!(code(text, Lang::Script), want);
         }
+    }
+
+    #[test]
+    fn a_slash_after_a_value_divides() {
+        for (text, want) in [
+            ("a = b / c / it", "a = b / c / it"),
+            ("a = f(x) / 2 / it", "a = f(x) / 2 / it"),
+            ("a = list[0] / 2 / it", "a = list[0] / 2 / it"),
+            ("a = { n: 1 } / 2 / it", "a = { n: 1 } / 2 / it"),
+            ("a = 10 / 2 / it", "a = 10 / 2 / it"),
+            ("a = i++ / b / it", "a = i++ / b / it"),
+            ("a = i-- / b / it", "a = i-- / b / it"),
+            ("a = of / 2; // ` it", "a = of / 2;"),
+            ("a = i++ / b; // the ` it", "a = i++ / b;"),
+            ("a = i-- / b; /* it */ it", "a = i-- / b;          it"),
+            ("a = b! / c; // ` it", "a = b! / c;"),
+            ("a = (b)! / c / it", "a = (b)! / c / it"),
+            ("a = o.return / 2 / it", "a = o.return / 2 / it"),
+            ("a = `t` / 2 / it", "a = ` ` / 2 / it"),
+            ("<Row a={x} /> it <br />", "<Row a={x} /> it <br />"),
+            (
+                "{#if a}<p>it</p>{/if} {#each b as c}{/each}",
+                "{#if a}<p>it</p>{/if} {#each b as c}{/each}",
+            ),
+        ] {
+            assert_eq!(code(text, Lang::Script).trim_end(), want);
+        }
+    }
+
+    #[test]
+    fn a_slash_where_a_value_is_due_opens_a_regex() {
+        for text in [
+            "if (enabled) /it.skip(foo)/.test(input);",
+            "if (a) /`/.test(s); it",
+            "while (f(x)) /it/.exec(s);",
+            "for (const a of b) /it/.test(a);",
+            "x = !/it/.test(s);",
+            "x = a && !/it/.test(s);",
+            "x = (/it/).test(s);",
+            "x = [/it/, /it/];",
+            "x = a ? /it/ : /it/;",
+            "return /it/.test(s);",
+            "x = typeof /it/;",
+            "x = a + /it/.source;",
+            "x = { r: /it/ };",
+        ] {
+            let code = code(text, Lang::Script);
+            let tail = text.ends_with(" it");
+            assert_eq!(
+                code.matches("it").count(),
+                usize::from(tail),
+                "{text} -> {code}"
+            );
+            assert!(!code.contains('`'), "{text} -> {code}");
+        }
+    }
+
+    #[test]
+    fn keeps_strings_when_only_comments_are_removed() {
+        let (code, uncommented) = split("f('a' /* b */, \"c\") // d", Lang::Script);
+        assert_eq!(code, "f(' '        , \" \")     ");
+        assert_eq!(uncommented, "f('a'        , \"c\")     ");
     }
 
     #[test]
