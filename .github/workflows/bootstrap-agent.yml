@@ -1,0 +1,70 @@
+# Bootstrap agent runner.
+#
+# A stand-in for the product until issues #8 (sandbox plugin) and #9 (agent
+# plugin) replace it. When the repository owner adds the `run-agent` label to
+# an issue, Claude Code runs headless on that issue with the model named by the
+# issue's `model:` label, and pushes its work to a branch for review.
+#
+# Remove this file once the product can work on its own repository (#16).
+name: Bootstrap agent
+
+on:
+  issues:
+    types: [labeled]
+
+# Nothing is granted by default. The job below asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: bootstrap-agent-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # Only the repository owner can start a run. Issue text written by anyone
+    # else is untrusted input and must not reach the agent unreviewed.
+    if: >-
+      github.event.label.name == 'run-agent' &&
+      github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Pick the model from the issue labels
+        id: model
+        env:
+          LABELS: ${{ toJson(github.event.issue.labels.*.name) }}
+        run: |
+          case "$LABELS" in
+            *'"model: fable-5.2"'*)  id=claude-fable-5-2 ;;
+            *'"model: sonnet-5.5"'*) id=claude-sonnet-5-5 ;;
+            *'"model: opus-5.5"'*)   id=claude-opus-5-5 ;;
+            *)
+              echo "::error::Issue has no 'model:' label. Add one, then re-apply 'run-agent'."
+              exit 1
+              ;;
+          esac
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "Using model: $id"
+
+      - name: Run Claude Code on the issue
+        uses: anthropics/claude-code-action@v1
+        with:
+          # Set whichever credential the repository uses; the other stays empty.
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # A personal token, so pull requests opened by the agent trigger CI.
+          github_token: ${{ secrets.FORGE_TOKEN }}
+          label_trigger: run-agent
+          claude_args: |
+            --model ${{ steps.model.outputs.id }}
+            --max-turns 80
+            --append-system-prompt "You are working on the Fleetwright repository. Before changing anything, read AGENTS.md and docs/architecture/ if they exist, and follow them. Work on this one issue only: one task, one pull request, one component. Do not edit files under .github/, docs/architecture/, or any lint, format or dependency-allowlist configuration unless the issue asks for exactly that. If the task needs a new crate, port, dependency or table that the architecture does not already describe, stop and say so in a comment instead of inventing it. Run the project's check command before finishing, if one exists."
