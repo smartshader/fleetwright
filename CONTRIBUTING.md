@@ -7,7 +7,8 @@ project is largely built by agents, so the rules are written to work for both.
 
 Human and AI contributions pass exactly the same checks. There is no separate
 path and no relaxed rules for either. `just check` runs everything that can run
-locally; CI runs the same command. A person approves every merge.
+locally; CI runs the same command. The repository owner merges every pull
+request from a contributor.
 
 ## Before you start
 

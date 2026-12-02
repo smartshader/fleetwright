@@ -36,25 +36,63 @@ Work starts by itself. Nobody labels issues by hand.
 
 An issue is **eligible** when it is in the active milestone, carries a `model:`
 label, and was written by a maintainer. An eligible issue is **ready** when
-every issue it depends on is closed. The dispatcher starts ready issues, lowest
-number first, up to the limit on tasks in progress.
+every issue it depends on is closed. Ready issues are started lowest number
+first, up to the limit on tasks in progress.
 
 - **Dependencies** are part of the issue. On GitHub they are the issue numbers
   listed under a `## Depends on` heading.
 - **To hold an issue back,** add the `blocked` label. Remove it to release it.
 - **A failed run** marks its issue `agent: failed`. **An agent that stops to
   ask** marks it `needs: decision`. Both stop the line until a person looks.
-  Removing the label lets the dispatcher try the issue again.
+  Removing the label lets the issue be tried again.
 - **Issue text from anyone who is not a maintainer is untrusted input.** It is
   never eligible until a maintainer has read it and taken it on.
 
-The owner's routine job is one thing: reviewing and approving merges.
+## Who does the work
+
+Until the product works on its own repository (#16), two Orca bots on the
+owner's machine stand in for it. `foreman` acts with the owner's GitHub
+identity. `marshal` posts a review as the `orca-bots` GitHub app when a pull
+request event wakes it; what it does with `gh`, such as setting a label, goes
+out as the owner.
+See [decision 0011](decisions/0011-orca-bots-and-merge-gate.md).
+
+| Bot | Job |
+|---|---|
+| `foreman` | Starts a worker on each ready issue with the model its label names, opens the pull request, answers review findings and failed checks, and merges |
+| `marshal` | Reviews every pull request on a different model from the one that wrote it, and says when it is ready to merge |
+
+An issue in progress carries the `run-agent` label. CI is separate: it runs
+`just check` on every pull request, on GitHub.
+
+## Review
+
+`marshal` reviews each pull request against its issue, this blueprint and the
+code itself, and posts its findings on the pull request. `foreman` sends each
+finding and each failed check back to the worker, which pushes follow-up
+commits to the same branch. `marshal` then reviews the new head. This repeats
+until nothing is open and every check is green.
 
 ## Sending work back
 
-To ask for changes instead of merging, write a comment on the pull request
-that starts with `@claude` and says what to fix. The agent pushes follow-up
-commits to the same branch.
+The owner can ask for changes at any point: write the review on the pull
+request, then tell `foreman` in Orca which pull request to pick up. The fixes
+land on the same branch and are reviewed like any others.
+
+## Merging
+
+`foreman` merges a pull request once `marshal` has reviewed its current head
+and reported it ready, every check is green, nothing is open, and its issue is
+not waiting on a decision.
+
+The owner merges these, and no bot does:
+
+- a pull request that touches a protected path
+- a pull request whose issue is labelled `review: careful`
+- a pull request from anyone other than the owner or the owner's agents
+- any pull request whose description says the owner merges it
+
+The owner is accountable for every merge, including the ones a bot makes.
 
 ## Pull requests
 
@@ -67,7 +105,8 @@ commits to the same branch.
   the issue `needs: decision` and the line waits for a person.
 - The description says which issue it closes and names the agent and model.
 - Human and AI contributions pass the same checks.
-- A person approves every merge and is accountable for it.
+- A second model reviews every pull request before it is merged. See
+  "Merging" for who merges.
 
 ## Decision records
 
@@ -86,6 +125,6 @@ earlier one and says so.
 
 ## Deployment
 
-Every approved merge to `main` deploys itself. The forge's pipeline does the
+Every merge to `main` deploys itself. The forge's pipeline does the
 deploy, never the product and never an agent: health check, smoke task, switch,
 and automatic rollback on failure.
