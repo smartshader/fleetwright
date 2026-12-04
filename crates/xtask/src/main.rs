@@ -1,6 +1,7 @@
 //! Fleetwright repository checks, run as `cargo xtask <check>` and wired into
 //! `just check`. See `docs/architecture/decisions/0009-build-tooling.md`.
 
+mod commits;
 mod deps;
 mod diff;
 mod git;
@@ -18,11 +19,12 @@ fn main() -> ExitCode {
     let check = std::env::args().nth(1).unwrap_or_default();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let result = match check.as_str() {
+        "commits" => commits::run(&root),
         "deps" => deps::run(&root),
         "diff" => git::Change::collect(&root).and_then(|c| diff::run(&root, &c)),
         "records" => git::Change::collect(&root).and_then(|c| records::run(&root, &c)),
         _ => {
-            eprintln!("usage: cargo xtask <deps|diff|records>");
+            eprintln!("usage: cargo xtask <commits|deps|diff|records>");
             return ExitCode::from(2);
         }
     };
