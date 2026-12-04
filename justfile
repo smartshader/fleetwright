@@ -7,7 +7,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default: check
 
 # Repository checks, then format, lint and test the Rust and TypeScript stacks.
-check: xtask rust-fmt-check rust-lint rust-test ts-fmt-check ts-lint ts-typecheck ts-test
+check: xtask audit duplication rust-fmt-check rust-lint rust-test ts-fmt-check ts-lint ts-typecheck ts-test
 
 # Rewrite files to the expected formatting in both stacks.
 fmt: install
@@ -19,11 +19,25 @@ install:
     pnpm install --frozen-lockfile
 
 # Repository checks in crates/xtask: dependency allowlist, diff rules against
-# main and decision records. See docs/architecture/decisions/0009-build-tooling.md.
+# main, decision records and commit messages. See
+# docs/architecture/decisions/0009-build-tooling.md.
 xtask:
     cargo xtask deps
     cargo xtask diff
     cargo xtask records
+    cargo xtask commits
+
+# Advisories, bans and sources of Rust dependencies (deny.toml), then npm
+# advisories. cargo-deny is pinned to a version that builds on rustc 1.89.
+audit: install
+    command -v cargo-deny >/dev/null || cargo install cargo-deny --locked --version 0.21.0
+    cargo deny check advisories bans sources
+    pnpm audit
+
+# Duplicated blocks in Rust and TypeScript (.jscpd.json): no clone that main
+# does not already have.
+duplication: install
+    pnpm duplication --baseline-from-ref "$(git merge-base origin/main HEAD 2>/dev/null || git merge-base main HEAD)" --fail-on-new-clones=0
 
 # Rust: formatting.
 rust-fmt-check:

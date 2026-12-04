@@ -54,25 +54,30 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// The commit the change starts from: the merge base of `HEAD` with `origin/main`, or with `main`.
+pub fn base(root: &Path) -> Result<String> {
+    let main = ["origin/main", "main"]
+        .into_iter()
+        .find(|r| {
+            git(
+                root,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{r}^{{commit}}"),
+                ],
+            )
+            .is_ok()
+        })
+        .context("no `origin/main` or `main` branch to compare against")?;
+    Ok(git(root, &["merge-base", main, "HEAD"])?.trim().to_owned())
+}
+
 impl Change {
     /// Reads the change in the repository at `root`, including uncommitted and untracked files.
     pub fn collect(root: &Path) -> Result<Self> {
-        let main = ["origin/main", "main"]
-            .into_iter()
-            .find(|r| {
-                git(
-                    root,
-                    &[
-                        "rev-parse",
-                        "--verify",
-                        "--quiet",
-                        &format!("{r}^{{commit}}"),
-                    ],
-                )
-                .is_ok()
-            })
-            .context("no `origin/main` or `main` branch to compare against")?;
-        let base = git(root, &["merge-base", main, "HEAD"])?.trim().to_owned();
+        let base = base(root)?;
         // The prefixes and drivers are pinned so the user's git configuration
         // cannot change what the parser sees.
         let mut files = parse_diff(&git(

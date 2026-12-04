@@ -50,15 +50,29 @@ pub fn is_rust(path: &str) -> bool {
 
 /// The rules `text` suppresses, one item per occurrence.
 pub fn suppressions(path: &str, text: &str) -> Vec<String> {
-    if !is_rust(path) {
+    let mut rules: Vec<String> = if is_rust(path) {
+        attributes(&lex::code(text, Lang::Rust))
+            .into_iter()
+            .filter(|attr| attr.name == "allow" || attr.name == "expect")
+            .flat_map(|attr| attr.args)
+            .filter(|arg| !is_reason(arg))
+            .collect()
+    } else {
         let text = directive_text(path, text);
-        return text.lines().flat_map(comment_rules).collect();
-    }
-    attributes(&lex::code(text, Lang::Rust))
-        .into_iter()
-        .filter(|attr| attr.name == "allow" || attr.name == "expect")
-        .flat_map(|attr| attr.args)
-        .filter(|arg| !is_reason(arg))
+        text.lines().flat_map(comment_rules).collect()
+    };
+    rules.extend(jscpd_markers(text));
+    rules
+}
+
+/// jscpd's ignore markers, which hide a block from the duplication check.
+/// jscpd honours them in any comment form, so they are matched anywhere in
+/// the text, strings included. Written in two parts so this file has none.
+fn jscpd_markers(text: &str) -> Vec<String> {
+    ["start", "end"]
+        .iter()
+        .map(|end| format!("jscpd:ignore-{end}"))
+        .flat_map(|marker| vec![marker.clone(); text.matches(&marker).count()])
         .collect()
 }
 
