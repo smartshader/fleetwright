@@ -30,10 +30,17 @@ struct Data {
     deliveries: HashMap<Vec<u8>, Option<ForgeEvent>>,
     issues: Vec<Issue>,
     branches: HashSet<String>,
-    pull_requests: Vec<(PullRequestRef, IssueRef)>,
+    pull_requests: Vec<(PullRequestRef, NewPullRequest)>,
 }
 
 impl Data {
+    fn pull_request(&self, wanted: &PullRequestRef) -> Result<&NewPullRequest, PortError> {
+        let mut all = self.pull_requests.iter();
+        let found = all.find(|(candidate, _)| candidate == wanted);
+        let missing = PortError::NotFound("pull request");
+        found.map(|(_, opened)| opened).ok_or(missing)
+    }
+
     fn issue(&mut self, wanted: &IssueRef) -> Result<&mut Issue, PortError> {
         let mut all = self.issues.iter_mut();
         let found = all.find(|issue| issue.details.issue == *wanted);
@@ -150,8 +157,8 @@ impl ForgePort for InMemoryForge {
             number,
             branch: new.branch.clone(),
         };
-        let linked = (pull_request.clone(), new.issue.clone());
-        data.pull_requests.push(linked);
+        let opened = (pull_request.clone(), new.clone());
+        data.pull_requests.push(opened);
         Ok(pull_request)
     }
 
@@ -207,11 +214,16 @@ impl ForgeWorld for InMemoryForge {
     }
 
     async fn linked_issue(&self, pull_request: &PullRequestRef) -> Result<IssueRef, PortError> {
+        Ok(self.data().pull_request(pull_request)?.issue.clone())
+    }
+
+    async fn pull_request_text(
+        &self,
+        pull_request: &PullRequestRef,
+    ) -> Result<(String, String), PortError> {
         let data = self.data();
-        let mut all = data.pull_requests.iter();
-        let found = all.find(|(candidate, _)| candidate == pull_request);
-        let missing = PortError::NotFound("pull request");
-        found.map(|(_, issue)| issue.clone()).ok_or(missing)
+        let opened = data.pull_request(pull_request)?;
+        Ok((opened.title.clone(), opened.body.clone()))
     }
 
     async fn comments(&self, issue: &IssueRef) -> Result<Vec<String>, PortError> {
@@ -261,6 +273,71 @@ mod tests {
     async fn the_suite_catches_an_ignored_unreadable_payload() {
         let flawed = Flawed(forge(), true);
         forge_inbound_suite(&flawed.0, &flawed).await.unwrap();
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Loss {
+        Title,
+        Body,
+    }
+
+    /// Reads back what a forge that loses something on a write would hold.
+    struct Lossy(InMemoryForge, Loss);
+
+    #[async_trait]
+    impl ForgeWorld for Lossy {
+        fn repository(&self) -> Repository {
+            self.0.repository()
+        }
+
+        fn active_milestone(&self) -> String {
+            self.0.active_milestone()
+        }
+
+        async fn create_issue(&self, text: &str, seed: &IssueSeed) -> Result<IssueRef, PortError> {
+            self.0.create_issue(text, seed).await
+        }
+
+        async fn push_branch(&self, branch: &str) -> Result<(), PortError> {
+            self.0.push_branch(branch).await
+        }
+
+        async fn linked_issue(&self, pull_request: &PullRequestRef) -> Result<IssueRef, PortError> {
+            self.0.linked_issue(pull_request).await
+        }
+
+        async fn pull_request_text(
+            &self,
+            pull_request: &PullRequestRef,
+        ) -> Result<(String, String), PortError> {
+            let (mut title, mut body) = self.0.pull_request_text(pull_request).await?;
+            match self.1 {
+                Loss::Title => title.clear(),
+                Loss::Body => body.clear(),
+            }
+            Ok((title, body))
+        }
+
+        async fn comments(&self, issue: &IssueRef) -> Result<Vec<String>, PortError> {
+            self.0.comments(issue).await
+        }
+    }
+
+    async fn write_suite_with(loss: Loss) {
+        let lossy = Lossy(forge(), loss);
+        forge_write_suite(&lossy.0, &lossy).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "the title reaches the forge")]
+    async fn the_suite_catches_a_lost_title() {
+        write_suite_with(Loss::Title).await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "the body reaches the forge")]
+    async fn the_suite_catches_a_lost_body() {
+        write_suite_with(Loss::Body).await;
     }
 
     #[tokio::test]

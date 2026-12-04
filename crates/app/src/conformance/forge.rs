@@ -58,6 +58,11 @@ pub trait ForgeWorld: Send + Sync {
     async fn push_branch(&self, branch: &str) -> Result<(), PortError>;
     /// The issue a pull request is linked to.
     async fn linked_issue(&self, pull_request: &PullRequestRef) -> Result<IssueRef, PortError>;
+    /// The title and body of a pull request.
+    async fn pull_request_text(
+        &self,
+        pull_request: &PullRequestRef,
+    ) -> Result<(String, String), PortError>;
     /// The text of the comments on an issue, oldest first.
     async fn comments(&self, issue: &IssueRef) -> Result<Vec<String>, PortError>;
 }
@@ -260,6 +265,13 @@ async fn opens_pull_requests(
     assert_eq!(pull_request.repo, issue.repo);
     assert_eq!(pull_request.branch, new.branch);
     assert_eq!(world.linked_issue(&pull_request).await?, *issue);
+    let (title, body) = world.pull_request_text(&pull_request).await?;
+    assert_eq!(title, new.title, "the title reaches the forge");
+    // A forge may add to the body, for example to link the issue.
+    assert!(
+        body.contains(&new.body),
+        "the body reaches the forge: {body}"
+    );
     assert_fails(forge.open_pull_request(&new).await, PortError::Conflict);
 
     let orphan = NewPullRequest {
