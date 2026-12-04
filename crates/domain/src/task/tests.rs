@@ -1,6 +1,6 @@
 use super::*;
 
-const ALL_STATES: [TaskState; 8] = [
+pub(crate) const ALL_STATES: [TaskState; 8] = [
     TaskState::Blocked,
     TaskState::Queued,
     TaskState::Claimed,

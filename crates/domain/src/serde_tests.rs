@@ -111,6 +111,14 @@ fn event(schema: u64, seq: u64) -> Value {
     envelope(schema, seq, "run.finished", payload)
 }
 
+fn command(duration: Value) -> Vec<(&'static str, Value)> {
+    vec![
+        ("command", Str("x")),
+        ("exit_code", Null),
+        ("duration", duration),
+    ]
+}
+
 fn payload(kind: TraceKind) -> Value {
     let text = Str("x");
     let fields = |names: &[&'static str]| names.iter().map(|n| (*n, text.clone())).collect();
@@ -129,15 +137,23 @@ fn payload(kind: TraceKind) -> Value {
             ("lines_added", Num(1)),
             ("lines_removed", Num(1)),
         ],
-        TraceKind::CommandRan => vec![
-            ("command", text.clone()),
-            ("exit_code", Null),
-            ("duration", Num(1)),
-        ],
+        TraceKind::CommandRan => command(Num(1)),
         TraceKind::TestResult => counts(&["passed", "failed", "skipped"]),
         TraceKind::UsageReported => counts(&["input_tokens", "output_tokens"]),
         TraceKind::RunFinished => vec![("outcome", Str("succeeded"))],
     })
+}
+
+#[test]
+fn every_type_the_store_port_carries_serialises_and_deserialises() {
+    fn both<T: serde::Serialize + DeserializeOwned>() {}
+    both::<Task>();
+    both::<Run>();
+    both::<TaskId>();
+    both::<RunId>();
+    both::<TaskState>();
+    both::<Seq>();
+    both::<TraceEvent>();
 }
 
 #[test]
@@ -191,41 +207,19 @@ fn every_trace_kind_deserialises_by_its_schema_name() {
 
 #[test]
 fn a_command_duration_is_read_as_whole_milliseconds() {
-    let command = |duration| {
-        let fields = vec![
-            ("command", Str("x")),
-            ("exit_code", Null),
-            ("duration", duration),
-        ];
-        read::<CommandRan>(Map(fields))
-    };
-    let read_back = command(Num(1_500)).map(|c| c.duration);
+    let ran = |duration| read::<CommandRan>(Map(command(duration)));
+    let read_back = ran(Num(1_500)).map(|c| c.duration);
     assert_eq!(read_back, Ok(std::time::Duration::from_millis(1_500)));
-    assert!(command(Str("1500")).is_err());
-    assert!(command(Map(vec![("secs", Num(1)), ("nanos", Num(0))])).is_err());
+    assert!(ran(Str("1500")).is_err());
+    assert!(ran(Map(vec![("secs", Num(1)), ("nanos", Num(0))])).is_err());
 }
 
 #[test]
 fn state_names_match_the_serialised_names() {
-    for state in [
-        TaskState::Blocked,
-        TaskState::Queued,
-        TaskState::Claimed,
-        TaskState::Running,
-        TaskState::AwaitingReview,
-        TaskState::Requeued,
-        TaskState::Done,
-        TaskState::Failed,
-    ] {
+    for state in crate::task::tests::ALL_STATES {
         assert_eq!(read(Str(state.as_str())), Ok(state));
     }
-    for state in [
-        RunState::Starting,
-        RunState::Running,
-        RunState::Succeeded,
-        RunState::Failed,
-        RunState::TimedOut,
-    ] {
+    for state in crate::run::tests::ALL_STATES {
         assert_eq!(read(Str(state.as_str())), Ok(state));
     }
     rejected::<TaskState>(Str("paused"));

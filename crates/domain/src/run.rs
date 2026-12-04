@@ -251,10 +251,10 @@ impl Run {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const ALL_STATES: [RunState; 5] = [
+    pub(crate) const ALL_STATES: [RunState; 5] = [
         RunState::Starting,
         RunState::Running,
         RunState::Succeeded,
