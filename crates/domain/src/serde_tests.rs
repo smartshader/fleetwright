@@ -100,16 +100,49 @@ fn task(state: &'static str, issue: u64, review_rounds: u64) -> Value {
     ])
 }
 
-fn event(schema: u64, seq: u64) -> Value {
-    let payload = Map(vec![("outcome", Str("failed")), ("reason", Str("tests"))]);
+fn envelope(schema: u64, seq: u64, kind: &'static str, payload: Value) -> Value {
     Map(vec![
         ("schema", Num(schema)),
         ("run_id", Str("3")),
         ("seq", Num(seq)),
         ("at", Num(1_000)),
-        ("kind", Str("run.finished")),
+        ("kind", Str(kind)),
         ("payload", payload),
     ])
+}
+
+fn event(schema: u64, seq: u64) -> Value {
+    let payload = Map(vec![("outcome", Str("failed")), ("reason", Str("tests"))]);
+    envelope(schema, seq, "run.finished", payload)
+}
+
+fn payload(kind: TraceKind) -> Value {
+    let text = Str("x");
+    let fields = |names: &[&'static str]| names.iter().map(|n| (*n, text.clone())).collect();
+    let counts = |names: &[&'static str]| names.iter().map(|n| (*n, Num(1))).collect();
+    Map(match kind {
+        TraceKind::RunStarted => fields(&["agent", "model", "sandbox"]),
+        TraceKind::AgentMessage => fields(&["text"]),
+        TraceKind::AgentToolCall => fields(&["tool", "input_summary"]),
+        TraceKind::AgentToolResult => vec![
+            ("tool", text.clone()),
+            ("outcome", Str("success")),
+            ("output_summary", text.clone()),
+        ],
+        TraceKind::FileEdited => vec![
+            ("path", text.clone()),
+            ("lines_added", Num(1)),
+            ("lines_removed", Num(1)),
+        ],
+        TraceKind::CommandRan => vec![
+            ("command", text.clone()),
+            ("exit_code", Null),
+            ("duration", Map(counts(&["secs", "nanos"]))),
+        ],
+        TraceKind::TestResult => counts(&["passed", "failed", "skipped"]),
+        TraceKind::UsageReported => counts(&["input_tokens", "output_tokens"]),
+        TraceKind::RunFinished => vec![("outcome", Str("succeeded"))],
+    })
 }
 
 #[test]
@@ -155,11 +188,45 @@ fn valid_values_deserialise() {
 }
 
 #[test]
+fn every_trace_kind_deserialises_by_its_schema_name() {
+    for kind in [
+        TraceKind::RunStarted,
+        TraceKind::AgentMessage,
+        TraceKind::AgentToolCall,
+        TraceKind::AgentToolResult,
+        TraceKind::FileEdited,
+        TraceKind::CommandRan,
+        TraceKind::TestResult,
+        TraceKind::UsageReported,
+        TraceKind::RunFinished,
+    ] {
+        let value = envelope(1, 1, kind.as_str(), payload(kind));
+        let event = read::<TraceEvent>(value);
+        assert_eq!(event.map(|e| e.kind()), Ok(kind), "{}", kind.as_str());
+    }
+}
+
+#[test]
 fn state_names_match_the_serialised_names() {
-    for state in [TaskState::Blocked, TaskState::AwaitingReview] {
+    for state in [
+        TaskState::Blocked,
+        TaskState::Queued,
+        TaskState::Claimed,
+        TaskState::Running,
+        TaskState::AwaitingReview,
+        TaskState::Requeued,
+        TaskState::Done,
+        TaskState::Failed,
+    ] {
         assert_eq!(read(Str(state.as_str())), Ok(state));
     }
-    for state in [RunState::Starting, RunState::TimedOut] {
+    for state in [
+        RunState::Starting,
+        RunState::Running,
+        RunState::Succeeded,
+        RunState::Failed,
+        RunState::TimedOut,
+    ] {
         assert_eq!(read(Str(state.as_str())), Ok(state));
     }
     rejected::<TaskState>(Str("paused"));
