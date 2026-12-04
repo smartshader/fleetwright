@@ -1,0 +1,20 @@
+# cargo-deny: advisories, banned crates and sources for every Rust
+# dependency. Run by `just check`; see docs/architecture/decisions/0009-build-tooling.md.
+
+[graph]
+all-features = true
+
+[advisories]
+# Unmaintained and unsound crates fail like vulnerabilities.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
