@@ -14,7 +14,6 @@ pub struct DeliveryId(pub String);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskFilter {
     /// Only tasks in this state.
-    #[serde(with = "optional_state")]
     pub state: Option<TaskState>,
 }
 
@@ -68,39 +67,4 @@ pub trait StorePort: Send + Sync {
         run_id: RunId,
         after_seq: Option<Seq>,
     ) -> Result<Vec<TraceEvent>, PortError>;
-}
-
-/// Serialises the domain's task state, which carries no serde support itself.
-mod optional_state {
-    use domain::TaskState;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(remote = "TaskState", rename_all = "snake_case")]
-    enum StateDef {
-        Blocked,
-        Queued,
-        Claimed,
-        Running,
-        AwaitingReview,
-        Requeued,
-        Done,
-        Failed,
-    }
-
-    #[derive(Serialize, Deserialize)]
-    struct State(#[serde(with = "StateDef")] TaskState);
-
-    pub fn serialize<S: Serializer>(
-        state: &Option<TaskState>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        state.map(State).serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<TaskState>, D::Error> {
-        Ok(Option::<State>::deserialize(deserializer)?.map(|state| state.0))
-    }
 }
