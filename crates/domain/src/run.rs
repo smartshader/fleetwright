@@ -2,13 +2,19 @@
 
 use std::num::NonZeroU32;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{DomainError, LimitKind};
 use crate::ids::{RunId, TaskId};
 use crate::limits::Limits;
 
+mod stored;
+
+pub use stored::StoredRun;
+
 /// The number of a run within its task: 1 for the first run, then counting
 /// up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Attempt(NonZeroU32);
 
 impl Attempt {
@@ -57,7 +63,8 @@ impl Attempt {
 }
 
 /// Where a run is in its life cycle. Runs only move forward.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunState {
     /// Requested from the sandbox, not yet reported as started.
     Starting,
@@ -131,7 +138,8 @@ pub struct NewRun {
 }
 
 /// One attempt at a task. State changes only through the transition methods.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredRun", into = "StoredRun")]
 pub struct Run {
     id: RunId,
     task_id: TaskId,
@@ -243,10 +251,10 @@ impl Run {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    const ALL_STATES: [RunState; 5] = [
+    pub(crate) const ALL_STATES: [RunState; 5] = [
         RunState::Starting,
         RunState::Running,
         RunState::Succeeded,
@@ -358,6 +366,14 @@ mod tests {
     #[test]
     fn time_out_is_rejected_outside_running() {
         assert_only_from(&[RunState::Running], RunAction::TimeOut, Run::time_out);
+    }
+
+    #[test]
+    fn a_run_in_every_state_is_rebuilt_from_its_fields() {
+        for state in ALL_STATES {
+            let run = run_in(state);
+            assert_eq!(Run::from(StoredRun::from(run.clone())), run);
+        }
     }
 
     #[test]

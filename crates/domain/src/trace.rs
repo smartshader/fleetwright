@@ -3,16 +3,37 @@
 use std::num::NonZeroU64;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::DomainError;
 use crate::ids::{ModelName, RunId, Timestamp};
 
+mod millis;
+
 /// The trace event schema version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u16")]
 pub struct SchemaVersion(u16);
 
 impl SchemaVersion {
     /// The schema version this crate produces.
     pub const CURRENT: Self = Self(1);
+
+    /// Validates a schema version read from outside.
+    ///
+    /// # Errors
+    ///
+    /// [`DomainError::InvalidValue`] if this crate does not know `value`.
+    pub const fn new(value: u16) -> Result<Self, DomainError> {
+        if value == Self::CURRENT.0 {
+            Ok(Self::CURRENT)
+        } else {
+            Err(DomainError::InvalidValue {
+                field: "schema",
+                reason: "is not a known schema version",
+            })
+        }
+    }
 
     /// The version number.
     #[must_use]
@@ -21,8 +42,16 @@ impl SchemaVersion {
     }
 }
 
+impl TryFrom<u16> for SchemaVersion {
+    type Error = DomainError;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
 /// The position of an event in its run, starting at 1, with no gaps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Seq(NonZeroU64);
 
 impl Seq {
@@ -108,7 +137,7 @@ impl TraceKind {
 }
 
 /// Payload of `run.started`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunStarted {
     /// The agent plugin that runs the task.
     pub agent: String,
@@ -120,14 +149,14 @@ pub struct RunStarted {
 
 /// Payload of `agent.message`. Also holds agent output the parser does not
 /// recognise, so nothing is lost.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentMessage {
     /// Text the agent wrote.
     pub text: String,
 }
 
 /// Payload of `agent.tool_call`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
     /// The tool the agent called.
     pub tool: String,
@@ -136,7 +165,8 @@ pub struct ToolCall {
 }
 
 /// Whether a tool call succeeded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ToolOutcome {
     /// The tool succeeded.
     Success,
@@ -145,7 +175,7 @@ pub enum ToolOutcome {
 }
 
 /// Payload of `agent.tool_result`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolResult {
     /// The tool that returned.
     pub tool: String,
@@ -156,7 +186,7 @@ pub struct ToolResult {
 }
 
 /// Payload of `file.edited`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEdited {
     /// Path of the file, relative to the repository root.
     pub path: String,
@@ -167,18 +197,19 @@ pub struct FileEdited {
 }
 
 /// Payload of `command.ran`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandRan {
     /// The command line.
     pub command: String,
     /// The exit code, if the process exited normally.
     pub exit_code: Option<i32>,
     /// How long the command took.
+    #[serde(with = "millis")]
     pub duration: Duration,
 }
 
 /// Payload of `test.result`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestResult {
     /// Tests that passed.
     pub passed: u64,
@@ -189,7 +220,7 @@ pub struct TestResult {
 }
 
 /// Payload of `usage.reported`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageReported {
     /// Input tokens.
     pub input_tokens: u64,
@@ -200,7 +231,8 @@ pub struct UsageReported {
 }
 
 /// How a run ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum RunOutcome {
     /// The run produced a pull request.
     Succeeded,
@@ -217,32 +249,43 @@ pub enum RunOutcome {
 }
 
 /// Payload of `run.finished`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunFinished {
     /// Outcome, with a reason on failure.
+    #[serde(flatten)]
     pub outcome: RunOutcome,
 }
 
 /// The kind-specific fields of a trace event.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "payload")]
 pub enum TracePayload {
     /// `run.started`
+    #[serde(rename = "run.started")]
     RunStarted(RunStarted),
     /// `agent.message`
+    #[serde(rename = "agent.message")]
     AgentMessage(AgentMessage),
     /// `agent.tool_call`
+    #[serde(rename = "agent.tool_call")]
     AgentToolCall(ToolCall),
     /// `agent.tool_result`
+    #[serde(rename = "agent.tool_result")]
     AgentToolResult(ToolResult),
     /// `file.edited`
+    #[serde(rename = "file.edited")]
     FileEdited(FileEdited),
     /// `command.ran`
+    #[serde(rename = "command.ran")]
     CommandRan(CommandRan),
     /// `test.result`
+    #[serde(rename = "test.result")]
     TestResult(TestResult),
     /// `usage.reported`
+    #[serde(rename = "usage.reported")]
     UsageReported(UsageReported),
     /// `run.finished`
+    #[serde(rename = "run.finished")]
     RunFinished(RunFinished),
 }
 
@@ -265,7 +308,7 @@ impl TracePayload {
 }
 
 /// One event in a run's trace: the envelope and its payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraceEvent {
     /// Schema version.
     pub schema: SchemaVersion,
@@ -276,6 +319,7 @@ pub struct TraceEvent {
     /// When it happened.
     pub at: Timestamp,
     /// Fields for the event's kind.
+    #[serde(flatten)]
     pub payload: TracePayload,
 }
 

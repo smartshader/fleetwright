@@ -1,6 +1,6 @@
 use super::*;
 
-const ALL_STATES: [TaskState; 8] = [
+pub(crate) const ALL_STATES: [TaskState; 8] = [
     TaskState::Blocked,
     TaskState::Queued,
     TaskState::Claimed,
@@ -267,4 +267,29 @@ fn active_and_terminal_states() {
 fn errors_name_the_state_and_action() {
     let err = task_in(TaskState::Done).claim().unwrap_err();
     assert_eq!(err.to_string(), "task cannot claim while done");
+}
+
+#[test]
+fn a_task_in_every_state_is_rebuilt_from_its_fields() {
+    let mut reviewed = task_in(TaskState::AwaitingReview);
+    reviewed.receive_feedback(limits(1, 1)).unwrap();
+    let tasks = ALL_STATES.into_iter().map(task_in).chain([reviewed]);
+    for task in tasks {
+        assert_eq!(Task::try_from(StoredTask::from(task.clone())), Ok(task));
+    }
+}
+
+#[test]
+fn rebuilding_rejects_review_rounds_before_any_review() {
+    for state in [TaskState::Blocked, TaskState::Queued] {
+        let mut stored = StoredTask::from(task_in(state));
+        stored.review_rounds = 1;
+        assert!(matches!(
+            Task::try_from(stored),
+            Err(DomainError::InvalidValue {
+                field: "review_rounds",
+                ..
+            })
+        ));
+    }
 }

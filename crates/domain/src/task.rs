@@ -1,12 +1,19 @@
 //! Tasks and the task state machine. See `docs/architecture/02-domain.md`.
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::DomainError;
 use crate::ids::{IssueNumber, ModelName, Repository, TaskId};
 use crate::limits::Limits;
 use crate::run::Attempt;
 
+mod stored;
+
+pub use stored::StoredTask;
+
 /// The kind of work an issue asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WorkType {
     /// Produce a design, such as a decision record.
     Design,
@@ -15,7 +22,8 @@ pub enum WorkType {
 }
 
 /// Where a task is in its life cycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TaskState {
     /// An issue it depends on is still open.
     Blocked,
@@ -118,7 +126,8 @@ pub struct NewTask {
 
 /// A unit of work created from one forge issue. State changes only through
 /// the transition methods.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "StoredTask", into = "StoredTask")]
 pub struct Task {
     id: TaskId,
     repo: Repository,
@@ -321,4 +330,4 @@ impl Task {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
