@@ -5,7 +5,12 @@
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 mod error;
+mod forge;
 mod store;
 
 pub use error::{AppError, PortError};
+pub use forge::{
+    AuthorRole, ForgeEvent, ForgePort, Header, IssueDetails, IssueRef, PullRequestRef,
+    VerifiedDelivery,
+};
 pub use store::{DeliveryId, StorePort, TaskFilter};
