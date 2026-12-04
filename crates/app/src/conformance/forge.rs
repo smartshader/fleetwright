@@ -88,7 +88,7 @@ pub async fn forge_inbound_suite(
     Ok(())
 }
 
-fn events() -> Result<[ForgeEvent; 6], DomainError> {
+fn events() -> Result<[ForgeEvent; 7], DomainError> {
     let repo = Repository::new("owner", "repo")?;
     let issue = IssueRef {
         repo: repo.clone(),
@@ -103,6 +103,11 @@ fn events() -> Result<[ForgeEvent; 6], DomainError> {
         pull_request: pull_request.clone(),
         merged,
     };
+    let comment = |author_role| ForgeEvent::ReviewComment {
+        pull_request: pull_request.clone(),
+        author_role,
+        body: "please rename this".to_owned(),
+    };
     Ok([
         ForgeEvent::IssueChanged {
             issue: issue.clone(),
@@ -113,11 +118,8 @@ fn events() -> Result<[ForgeEvent; 6], DomainError> {
             check: "check".to_owned(),
             summary: "one test failed".to_owned(),
         },
-        ForgeEvent::ReviewComment {
-            pull_request: pull_request.clone(),
-            author_role: AuthorRole::Maintainer,
-            body: "please rename this".to_owned(),
-        },
+        comment(AuthorRole::Maintainer),
+        comment(AuthorRole::Other),
         closed(true),
         closed(false),
     ])

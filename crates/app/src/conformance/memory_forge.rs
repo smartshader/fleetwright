@@ -157,9 +157,34 @@ mod tests {
     use super::*;
     use crate::conformance::{forge_inbound_suite, forge_issue_suite};
 
+    fn forge() -> InMemoryForge {
+        InMemoryForge::new(Repository::new("owner", "repo").unwrap())
+    }
+
+    /// Delivers every review comment as a maintainer's, which is what a forge
+    /// that never reads the role makes of them.
+    struct EveryoneMaintains(InMemoryForge);
+
+    impl ForgeSender for EveryoneMaintains {
+        fn delivery(&self, event: Option<&ForgeEvent>, signing: Signing) -> (Vec<Header>, Vec<u8>) {
+            let mut event = event.cloned();
+            if let Some(ForgeEvent::ReviewComment { author_role, .. }) = &mut event {
+                *author_role = AuthorRole::Maintainer;
+            }
+            self.0.delivery(event.as_ref(), signing)
+        }
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "author_role: Other")]
+    async fn the_suite_catches_a_hardcoded_author_role() {
+        let flawed = EveryoneMaintains(forge());
+        forge_inbound_suite(&flawed.0, &flawed).await.unwrap();
+    }
+
     #[tokio::test]
     async fn passes_the_forge_suites() {
-        let forge = InMemoryForge::new(Repository::new("owner", "repo").unwrap());
+        let forge = forge();
         forge_inbound_suite(&forge, &forge).await.unwrap();
         forge_issue_suite(&forge, &forge).await.unwrap();
     }
