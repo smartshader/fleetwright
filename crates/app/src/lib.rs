@@ -2,5 +2,10 @@
 //! application errors. Depends on `domain` only and does no IO.
 //! See `docs/architecture/03-ports.md`.
 
-// Wired dependency with no items in use yet.
-use domain as _;
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
+mod error;
+mod store;
+
+pub use error::{AppError, PortError};
+pub use store::{DeliveryId, StorePort, TaskFilter};
