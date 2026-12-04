@@ -10,7 +10,7 @@ mod store;
 
 pub use error::{AppError, PortError};
 pub use forge::{
-    AuthorRole, ForgeEvent, ForgePort, Header, IssueDetails, IssueRef, PullRequestRef,
-    VerifiedDelivery,
+    AuthorRole, ForgeEvent, ForgePort, Header, IssueDetails, IssueRef, NewPullRequest,
+    PullRequestNumber, PullRequestRef, Status, VerifiedDelivery,
 };
 pub use store::{DeliveryId, StorePort, TaskFilter};

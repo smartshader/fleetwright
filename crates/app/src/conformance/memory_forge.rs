@@ -1,6 +1,6 @@
 //! A [`ForgePort`] that keeps everything in memory.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -10,7 +10,8 @@ use domain::{IssueNumber, Repository};
 use super::forge::{ForgeSender, ForgeWorld, IssueSeed, Signing};
 use crate::error::PortError;
 use crate::forge::{
-    AuthorRole, ForgeEvent, ForgePort, Header, IssueDetails, IssueRef, VerifiedDelivery,
+    AuthorRole, ForgeEvent, ForgePort, Header, IssueDetails, IssueRef, NewPullRequest,
+    PullRequestNumber, PullRequestRef, Status, VerifiedDelivery,
 };
 use crate::store::DeliveryId;
 
@@ -20,15 +21,29 @@ const MILESTONE: &str = "active";
 #[derive(Debug)]
 struct Issue {
     details: IssueDetails,
-    closed: bool,
+    comments: Vec<String>,
 }
 
 #[derive(Debug, Default)]
 struct Data {
     /// By body, which stands in for a payload.
     deliveries: HashMap<Vec<u8>, Option<ForgeEvent>>,
-    /// Numbered from 1 in this order.
     issues: Vec<Issue>,
+    branches: HashSet<String>,
+    pull_requests: Vec<(PullRequestRef, IssueRef)>,
+}
+
+impl Data {
+    fn issue(&mut self, wanted: &IssueRef) -> Result<&mut Issue, PortError> {
+        let mut all = self.issues.iter_mut();
+        let found = all.find(|issue| issue.details.issue == *wanted);
+        found.ok_or(PortError::NotFound("issue"))
+    }
+
+    /// Issues and pull requests share one numbering, from 1.
+    fn next_number(&self) -> u64 {
+        (self.issues.len() + self.pull_requests.len()) as u64 + 1
+    }
 }
 
 /// A forge with one repository, for tests. It is also its own
@@ -60,7 +75,7 @@ fn sign(secret: &str, body: &[u8]) -> String {
 
 fn eligible(issue: &Issue) -> bool {
     let details = &issue.details;
-    !issue.closed
+    !details.closed
         && details.milestone.as_deref() == Some(MILESTONE)
         && details.author_role == AuthorRole::Maintainer
         && details.labels.iter().any(|l| l.starts_with("model:"))
@@ -108,10 +123,7 @@ impl ForgePort for InMemoryForge {
     }
 
     async fn fetch_issue(&self, issue: &IssueRef) -> Result<IssueDetails, PortError> {
-        let data = self.data();
-        let mut all = data.issues.iter().map(|stored| &stored.details);
-        let found = all.find(|details| details.issue == *issue).cloned();
-        found.ok_or(PortError::NotFound("issue"))
+        Ok(self.data().issue(issue)?.details.clone())
     }
 
     async fn eligible_issues(&self, repo: &Repository) -> Result<Vec<IssueDetails>, PortError> {
@@ -119,6 +131,40 @@ impl ForgePort for InMemoryForge {
         let issues = data.issues.iter().filter(|issue| eligible(issue));
         let here = issues.filter(|issue| issue.details.issue.repo == *repo);
         Ok(here.map(|issue| issue.details.clone()).collect())
+    }
+
+    async fn open_pull_request(&self, new: &NewPullRequest) -> Result<PullRequestRef, PortError> {
+        let mut data = self.data();
+        data.issue(&new.issue)?;
+        if !data.branches.contains(&new.branch) {
+            return Err(PortError::NotFound("branch"));
+        }
+        let mut open = data.pull_requests.iter();
+        if open.any(|(pull_request, _)| pull_request.branch == new.branch) {
+            return Err(PortError::Conflict("branch has a pull request"));
+        }
+        let number = PullRequestNumber::new(data.next_number())
+            .map_err(|_| PortError::Invalid("pull request number"))?;
+        let pull_request = PullRequestRef {
+            repo: new.issue.repo.clone(),
+            number,
+            branch: new.branch.clone(),
+        };
+        let linked = (pull_request.clone(), new.issue.clone());
+        data.pull_requests.push(linked);
+        Ok(pull_request)
+    }
+
+    async fn post_status(&self, issue: &IssueRef, status: &Status) -> Result<(), PortError> {
+        let comment = match status {
+            Status::Started => "started".to_owned(),
+            Status::PullRequestOpened { pull_request } => {
+                format!("opened pull request #{}", pull_request.number.get())
+            }
+            Status::Failed { reason } => format!("failed: {reason}"),
+        };
+        self.data().issue(issue)?.comments.push(comment);
+        Ok(())
     }
 }
 
@@ -134,8 +180,8 @@ impl ForgeWorld for InMemoryForge {
 
     async fn create_issue(&self, text: &str, seed: &IssueSeed) -> Result<IssueRef, PortError> {
         let mut data = self.data();
-        let number = IssueNumber::new(data.issues.len() as u64 + 1)
-            .map_err(|_| PortError::Invalid("issue number"))?;
+        let number =
+            IssueNumber::new(data.next_number()).map_err(|_| PortError::Invalid("issue number"))?;
         let issue = IssueRef {
             repo: self.repo.clone(),
             number,
@@ -144,23 +190,39 @@ impl ForgeWorld for InMemoryForge {
             issue: issue.clone(),
             title: text.to_owned(),
             body: text.to_owned(),
+            closed: seed.closed,
             labels: seed.labels.clone(),
             milestone: seed.milestone.clone(),
             author_role: seed.author_role,
             depends_on: seed.depends_on.clone(),
         };
-        data.issues.push(Issue {
-            details,
-            closed: seed.closed,
-        });
+        let comments = Vec::new();
+        data.issues.push(Issue { details, comments });
         Ok(issue)
+    }
+
+    async fn push_branch(&self, branch: &str) -> Result<(), PortError> {
+        self.data().branches.insert(branch.to_owned());
+        Ok(())
+    }
+
+    async fn linked_issue(&self, pull_request: &PullRequestRef) -> Result<IssueRef, PortError> {
+        let data = self.data();
+        let mut all = data.pull_requests.iter();
+        let found = all.find(|(candidate, _)| candidate == pull_request);
+        let missing = PortError::NotFound("pull request");
+        found.map(|(_, issue)| issue.clone()).ok_or(missing)
+    }
+
+    async fn comments(&self, issue: &IssueRef) -> Result<Vec<String>, PortError> {
+        Ok(self.data().issue(issue)?.comments.clone())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conformance::{forge_inbound_suite, forge_issue_suite};
+    use crate::conformance::{forge_inbound_suite, forge_issue_suite, forge_write_suite};
 
     fn forge() -> InMemoryForge {
         InMemoryForge::new(Repository::new("owner", "repo").unwrap())
@@ -206,5 +268,6 @@ mod tests {
         let forge = forge();
         forge_inbound_suite(&forge, &forge).await.unwrap();
         forge_issue_suite(&forge, &forge).await.unwrap();
+        forge_write_suite(&forge, &forge).await.unwrap();
     }
 }

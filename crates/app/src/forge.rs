@@ -1,7 +1,9 @@
 //! The code host port. See `docs/architecture/03-ports.md`, "ForgePort".
 
+use std::num::NonZeroU64;
+
 use async_trait::async_trait;
-use domain::{IssueNumber, Repository};
+use domain::{DomainError, IssueNumber, Repository};
 use serde::{Deserialize, Serialize};
 
 use crate::error::PortError;
@@ -25,13 +27,38 @@ pub struct IssueRef {
     pub number: IssueNumber,
 }
 
+/// A pull request number on the forge. Never zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PullRequestNumber(NonZeroU64);
+
+impl PullRequestNumber {
+    /// Validates a pull request number.
+    ///
+    /// # Errors
+    ///
+    /// [`DomainError::InvalidValue`] if `value` is zero.
+    pub fn new(value: u64) -> Result<Self, DomainError> {
+        let zero = DomainError::InvalidValue {
+            field: "pull_request",
+            reason: "must be greater than zero",
+        };
+        NonZeroU64::new(value).map(Self).ok_or(zero)
+    }
+
+    /// The pull request number.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
 /// A pull request on the forge.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PullRequestRef {
     /// The repository the pull request belongs to.
     pub repo: Repository,
     /// The pull request number.
-    pub number: u64,
+    pub number: PullRequestNumber,
     /// The branch it was opened from.
     pub branch: String,
 }
@@ -105,6 +132,8 @@ pub struct IssueDetails {
     pub title: String,
     /// Its body.
     pub body: String,
+    /// Whether it is closed.
+    pub closed: bool,
     /// The names of its labels.
     pub labels: Vec<String>,
     /// The name of its milestone, if it is in one.
@@ -113,6 +142,37 @@ pub struct IssueDetails {
     pub author_role: AuthorRole,
     /// The issues in the same repository that it depends on.
     pub depends_on: Vec<IssueNumber>,
+}
+
+/// A pull request to open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewPullRequest {
+    /// The issue to link it to.
+    pub issue: IssueRef,
+    /// The task branch to open it from.
+    pub branch: String,
+    /// Its title.
+    pub title: String,
+    /// Its description.
+    pub body: String,
+}
+
+/// Progress to report on an issue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Status {
+    /// Work has started.
+    Started,
+    /// A pull request is open.
+    PullRequestOpened {
+        /// The pull request.
+        pull_request: PullRequestRef,
+    },
+    /// The work failed.
+    Failed {
+        /// Why. It is published on the forge, so it must hold no secret.
+        reason: String,
+    },
 }
 
 /// The code host.
@@ -133,6 +193,17 @@ pub trait ForgePort: Send + Sync {
     /// Lists the open issues in the active milestone that carry a model label
     /// and were written by a maintainer, in no particular order.
     async fn eligible_issues(&self, repo: &Repository) -> Result<Vec<IssueDetails>, PortError>;
+
+    /// Opens a pull request from a task branch, linked to its issue.
+    ///
+    /// Fails with [`PortError::NotFound`] if the issue or the branch does not
+    /// exist, and with [`PortError::Conflict`] if the branch already has an
+    /// open pull request.
+    async fn open_pull_request(&self, new: &NewPullRequest) -> Result<PullRequestRef, PortError>;
+
+    /// Comments on an issue. Fails with [`PortError::NotFound`] if there is
+    /// none.
+    async fn post_status(&self, issue: &IssueRef, status: &Status) -> Result<(), PortError>;
 }
 
 #[cfg(test)]
@@ -147,6 +218,6 @@ mod tests {
     #[test]
     fn port_data_is_serialisable() {
         serialisable::<(DeliveryId, TaskFilter, Header, VerifiedDelivery)>();
-        serialisable::<IssueDetails>();
+        serialisable::<(IssueDetails, PullRequestNumber, NewPullRequest, Status)>();
     }
 }
