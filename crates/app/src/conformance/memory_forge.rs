@@ -279,6 +279,7 @@ mod tests {
     enum Loss {
         Title,
         Body,
+        NumberSign,
     }
 
     /// Reads back what a forge that loses something on a write would hold.
@@ -314,12 +315,17 @@ mod tests {
             match self.1 {
                 Loss::Title => title.clear(),
                 Loss::Body => body.clear(),
+                Loss::NumberSign => {}
             }
             Ok((title, body))
         }
 
         async fn comments(&self, issue: &IssueRef) -> Result<Vec<String>, PortError> {
-            self.0.comments(issue).await
+            let mut comments = self.0.comments(issue).await?;
+            if self.1 == Loss::NumberSign {
+                comments.iter_mut().for_each(|c| *c = c.replace('#', ""));
+            }
+            Ok(comments)
         }
     }
 
@@ -338,6 +344,12 @@ mod tests {
     #[should_panic(expected = "the body reaches the forge")]
     async fn the_suite_catches_a_lost_body() {
         write_suite_with(Loss::Body).await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "names the pull request")]
+    async fn the_suite_catches_a_bare_pull_request_number() {
+        write_suite_with(Loss::NumberSign).await;
     }
 
     #[tokio::test]

@@ -295,7 +295,7 @@ async fn posts_statuses(
     let result = forge.post_status(&missing, &Status::Started).await;
     assert_fails(result, PortError::NotFound);
 
-    let number = pull_request.number.get().to_string();
+    let reference = format!("#{}", pull_request.number.get());
     let reason = "the build broke";
     let statuses = [
         Status::Started,
@@ -309,7 +309,7 @@ async fn posts_statuses(
     }
     let comments = world.comments(issue).await?;
     assert_eq!(comments.len(), statuses.len(), "one comment per status");
-    assert!(comments[1].contains(&number), "names the pull request");
+    assert!(comments[1].contains(&reference), "names the pull request");
     assert!(comments[2].contains(reason), "gives the reason");
     Ok(())
 }
