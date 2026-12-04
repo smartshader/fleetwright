@@ -1,8 +1,5 @@
 //! The conformance suite for [`StorePort`].
 
-use std::fmt::Debug;
-use std::mem::discriminant;
-
 use domain::{
     AgentMessage, Attempt, DomainError, IssueNumber, Limits, ModelName, NewRun, NewTask,
     Repository, Run, RunId, Seq, Task, TaskId, TaskState, Timestamp, TraceEvent, TracePayload,
@@ -10,6 +7,7 @@ use domain::{
 };
 use futures::future::try_join_all;
 
+use super::assert_fails;
 use crate::error::{AppError, PortError};
 use crate::store::{DeliveryId, StorePort, TaskFilter};
 
@@ -62,12 +60,6 @@ fn event(run_id: RunId, seq: u64) -> Result<TraceEvent, DomainError> {
     });
     let at = Timestamp::from_unix_millis(1_000);
     Ok(TraceEvent::new(run_id, Seq::new(seq)?, at, payload))
-}
-
-fn assert_fails<T: Debug>(result: Result<T, PortError>, kind: fn(&'static str) -> PortError) {
-    let wanted = kind("any reason");
-    let matched = matches!(&result, Err(e) if discriminant(e) == discriminant(&wanted));
-    assert!(matched, "expected `{wanted}`, got {result:?}");
 }
 
 fn ids(tasks: &[Task]) -> Vec<TaskId> {
