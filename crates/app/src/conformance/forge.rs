@@ -25,6 +25,8 @@ pub enum Signing {
 pub trait ForgeSender: Send + Sync {
     /// Builds a new delivery of `event`, or of something the core ignores.
     fn delivery(&self, event: Option<&ForgeEvent>, signing: Signing) -> (Vec<Header>, Vec<u8>);
+    /// Builds a validly signed delivery with a payload that cannot be read.
+    fn unreadable_delivery(&self) -> (Vec<Header>, Vec<u8>);
 }
 
 /// An issue for [`ForgeWorld`] to create.
@@ -66,6 +68,9 @@ pub async fn forge_inbound_suite(
     forge: &dyn ForgePort,
     sender: &dyn ForgeSender,
 ) -> Result<(), AppError> {
+    let (headers, body) = sender.unreadable_delivery();
+    let result = forge.verify_delivery(&headers, &body).await;
+    assert_fails(result, PortError::Invalid);
     let mut seen = Vec::new();
     for event in events()?.iter().map(Some).chain([None]) {
         let (headers, body) = sender.delivery(event, Signing::Valid);

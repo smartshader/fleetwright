@@ -82,6 +82,12 @@ impl ForgeSender for InMemoryForge {
         };
         (secret.map(header).into_iter().collect(), body)
     }
+
+    fn unreadable_delivery(&self) -> (Vec<Header>, Vec<u8>) {
+        let delivery = self.delivery(None, Signing::Valid);
+        self.data().deliveries.remove(&delivery.1);
+        delivery
+    }
 }
 
 #[async_trait]
@@ -103,10 +109,9 @@ impl ForgePort for InMemoryForge {
 
     async fn fetch_issue(&self, issue: &IssueRef) -> Result<IssueDetails, PortError> {
         let data = self.data();
-        let mut all = data.issues.iter();
-        let found = all.find(|candidate| candidate.details.issue == *issue);
-        let missing = PortError::NotFound("issue");
-        found.map(|found| found.details.clone()).ok_or(missing)
+        let mut all = data.issues.iter().map(|stored| &stored.details);
+        let found = all.find(|details| details.issue == *issue).cloned();
+        found.ok_or(PortError::NotFound("issue"))
     }
 
     async fn eligible_issues(&self, repo: &Repository) -> Result<Vec<IssueDetails>, PortError> {
@@ -161,11 +166,11 @@ mod tests {
         InMemoryForge::new(Repository::new("owner", "repo").unwrap())
     }
 
-    /// Delivers every review comment as a maintainer's, which is what a forge
-    /// that never reads the role makes of them.
-    struct EveryoneMaintains(InMemoryForge);
+    /// Sends what a forge that never reads an author's role would make of it,
+    /// and, if the flag is set, also ignores an unreadable payload.
+    struct Flawed(InMemoryForge, bool);
 
-    impl ForgeSender for EveryoneMaintains {
+    impl ForgeSender for Flawed {
         fn delivery(&self, event: Option<&ForgeEvent>, signing: Signing) -> (Vec<Header>, Vec<u8>) {
             let mut event = event.cloned();
             if let Some(ForgeEvent::ReviewComment { author_role, .. }) = &mut event {
@@ -173,12 +178,26 @@ mod tests {
             }
             self.0.delivery(event.as_ref(), signing)
         }
+
+        fn unreadable_delivery(&self) -> (Vec<Header>, Vec<u8>) {
+            if self.1 {
+                return self.0.delivery(None, Signing::Valid);
+            }
+            self.0.unreadable_delivery()
+        }
     }
 
     #[tokio::test]
     #[should_panic(expected = "author_role: Other")]
     async fn the_suite_catches_a_hardcoded_author_role() {
-        let flawed = EveryoneMaintains(forge());
+        let flawed = Flawed(forge(), false);
+        forge_inbound_suite(&flawed.0, &flawed).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "expected `invalid")]
+    async fn the_suite_catches_an_ignored_unreadable_payload() {
+        let flawed = Flawed(forge(), true);
         forge_inbound_suite(&flawed.0, &flawed).await.unwrap();
     }
 

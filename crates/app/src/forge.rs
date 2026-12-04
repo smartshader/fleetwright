@@ -119,7 +119,8 @@ pub struct IssueDetails {
 #[async_trait]
 pub trait ForgePort: Send + Sync {
     /// Checks a webhook signature and reads the payload. Fails with
-    /// [`PortError::Rejected`] if it is unsigned or wrongly signed.
+    /// [`PortError::Rejected`] if it is unsigned or wrongly signed, and with
+    /// [`PortError::Invalid`] if it is signed but cannot be read.
     async fn verify_delivery(
         &self,
         headers: &[Header],
