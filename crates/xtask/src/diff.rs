@@ -242,6 +242,29 @@ mod tests {
     }
 
     #[test]
+    fn jscpd_ignore_markers_need_approval() {
+        let [start, end] = ["start", "end"].map(|m| format!("jscpd:ignore-{m}"));
+        let wrapped = format!("// {start}\nfn a() {{}}\n/* {end} */\n");
+        let files = [
+            file(A_RS, "", &wrapped),
+            file("web/src/a.ts", "", &format!("// {start}\nconst a = 1;\n")),
+            file(
+                "web/src/b.svelte",
+                "",
+                &format!("<script>\n// {start}\n</script>\n"),
+            ),
+        ];
+        let found = check(&files, &[]);
+        assert_eq!(found.len(), 4, "{found:?}");
+        let list = [approved(A_RS, &start), approved(A_RS, &end)];
+        assert_eq!(check(&files[..1], &list), Vec::<String>::new());
+        assert_eq!(
+            check(&[file(A_RS, &wrapped, &wrapped)], &[]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
     fn an_approval_covers_one_rule_once() {
         let list = [approved(A_RS, "dead_code")];
         let two_rules = attr("allow(dead_code, clippy::unwrap_used, reason = \"x\")");
