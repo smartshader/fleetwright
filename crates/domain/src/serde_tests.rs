@@ -3,9 +3,9 @@
 
 use serde::de::value::{Error, MapDeserializer, SeqDeserializer};
 use serde::de::{DeserializeOwned, Deserializer, IntoDeserializer, Visitor};
-use serde::{Serialize, forward_to_deserialize_any};
 
 use crate::*;
+use Value::{List, Map, Null, Num, Str};
 
 #[derive(Clone)]
 enum Value {
@@ -15,8 +15,6 @@ enum Value {
     List(Vec<Value>),
     Map(Vec<(&'static str, Value)>),
 }
-
-use Value::{List, Map, Null, Num, Str};
 
 impl<'de> Deserializer<'de> for Value {
     type Error = Error;
@@ -58,7 +56,7 @@ impl<'de> Deserializer<'de> for Value {
         }
     }
 
-    forward_to_deserialize_any! {
+    serde::forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
         unit unit_struct seq tuple tuple_struct map struct identifier ignored_any
     }
@@ -76,11 +74,8 @@ fn read<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     T::deserialize(value).map_err(|error| error.to_string())
 }
 
-fn rejected<T: DeserializeOwned>(value: Value) -> String {
-    match read::<T>(value) {
-        Ok(_) => panic!("an invalid value was accepted"),
-        Err(error) => error,
-    }
+fn rejected<T: DeserializeOwned + std::fmt::Debug>(value: Value) -> String {
+    read::<T>(value).expect_err("an invalid value was accepted")
 }
 
 fn repo(owner: &'static str) -> Value {
@@ -137,24 +132,12 @@ fn payload(kind: TraceKind) -> Value {
         TraceKind::CommandRan => vec![
             ("command", text.clone()),
             ("exit_code", Null),
-            ("duration", Map(counts(&["secs", "nanos"]))),
+            ("duration", Num(1)),
         ],
         TraceKind::TestResult => counts(&["passed", "failed", "skipped"]),
         TraceKind::UsageReported => counts(&["input_tokens", "output_tokens"]),
         TraceKind::RunFinished => vec![("outcome", Str("succeeded"))],
     })
-}
-
-#[test]
-fn every_type_the_store_port_carries_serialises_and_deserialises() {
-    fn both<T: Serialize + DeserializeOwned>() {}
-    both::<Task>();
-    both::<Run>();
-    both::<TaskId>();
-    both::<RunId>();
-    both::<TaskState>();
-    both::<Seq>();
-    both::<TraceEvent>();
 }
 
 #[test]
@@ -204,6 +187,22 @@ fn every_trace_kind_deserialises_by_its_schema_name() {
         let event = read::<TraceEvent>(value);
         assert_eq!(event.map(|e| e.kind()), Ok(kind), "{}", kind.as_str());
     }
+}
+
+#[test]
+fn a_command_duration_is_read_as_whole_milliseconds() {
+    let command = |duration| {
+        let fields = vec![
+            ("command", Str("x")),
+            ("exit_code", Null),
+            ("duration", duration),
+        ];
+        read::<CommandRan>(Map(fields))
+    };
+    let read_back = command(Num(1_500)).map(|c| c.duration);
+    assert_eq!(read_back, Ok(std::time::Duration::from_millis(1_500)));
+    assert!(command(Str("1500")).is_err());
+    assert!(command(Map(vec![("secs", Num(1)), ("nanos", Num(0))])).is_err());
 }
 
 #[test]

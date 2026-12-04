@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::DomainError;
 use crate::ids::{ModelName, RunId, Timestamp};
 
+mod millis;
+
 /// The trace event schema version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u16")]
@@ -202,6 +204,7 @@ pub struct CommandRan {
     /// The exit code, if the process exited normally.
     pub exit_code: Option<i32>,
     /// How long the command took.
+    #[serde(with = "millis")]
     pub duration: Duration,
 }
 

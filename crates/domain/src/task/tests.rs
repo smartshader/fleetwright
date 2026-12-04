@@ -275,8 +275,7 @@ fn a_task_in_every_state_is_rebuilt_from_its_fields() {
     reviewed.receive_feedback(limits(1, 1)).unwrap();
     let tasks = ALL_STATES.into_iter().map(task_in).chain([reviewed]);
     for task in tasks {
-        let stored = StoredTask::from(task.clone());
-        assert_eq!(Task::try_from(stored), Ok(task));
+        assert_eq!(Task::try_from(StoredTask::from(task.clone())), Ok(task));
     }
 }
 
