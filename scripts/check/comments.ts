@@ -19,18 +19,7 @@ function scriptComments(file: string, text: string): Comment[] | undefined {
     "parseDiagnostics" in source ? source.parseDiagnostics : undefined;
   if (!Array.isArray(errors) || errors.length > 0) return undefined;
   const found = new Map<number, Comment>();
-  const visit = (node: ts.Node): void => {
-    const { kind, pos } = node;
-    if (
-      kind >= ts.SyntaxKind.FirstJSDocNode &&
-      kind <= ts.SyntaxKind.LastJSDocNode
-    ) {
-      return;
-    }
-    const children = node.getChildren(source);
-    children.forEach(visit);
-    // Every comment precedes some token. JSX text only looks like it has them.
-    if (children.length > 0 || kind === ts.SyntaxKind.JsxText) return;
+  const collect = (pos: number): void => {
     for (const range of [
       ...(ts.getLeadingCommentRanges(text, pos) ?? []),
       ...(ts.getTrailingCommentRanges(text, pos) ?? []),
@@ -39,6 +28,29 @@ function scriptComments(file: string, text: string): Comment[] | undefined {
       const inner = text.slice(range.pos + 2, range.end - (block ? 2 : 0));
       found.set(range.pos, { text: inner, block });
     }
+  };
+  const visit = (node: ts.Node): void => {
+    const { kind, pos } = node;
+    if (
+      kind >= ts.SyntaxKind.FirstJSDocNode &&
+      kind <= ts.SyntaxKind.LastJSDocNode
+    ) {
+      return;
+    }
+    // `getChildren` reads `</` with a comment right after it as `<` and a line
+    // comment, so the places in a closing tag are taken from the tree.
+    if (ts.isJsxClosingElement(node) || ts.isJsxClosingFragment(node)) {
+      collect(node.getStart(source) + 2);
+      if (ts.isJsxClosingElement(node)) {
+        visit(node.tagName);
+        collect(node.tagName.end);
+      }
+      return;
+    }
+    const children = node.getChildren(source);
+    children.forEach(visit);
+    // Every comment precedes some token. JSX text only looks like it has them.
+    if (children.length === 0 && kind !== ts.SyntaxKind.JsxText) collect(pos);
   };
   visit(source);
   return [...found.values()];
@@ -53,11 +65,15 @@ function markupComments(node: unknown): Comment[] {
 }
 
 // The Svelte parser keeps `generics="..."` as a string, though it is read as
-// type script, so the whole attribute counts as a comment.
-function generics(root: AST.Root, text: string): Comment[] {
-  return (root.instance?.attributes ?? [])
-    .filter(({ name }) => name === "generics")
-    .map(({ start, end }) => ({ text: text.slice(start, end), block: false }));
+// type parameters, so it is parsed as that.
+function generics({ instance }: AST.Root): Comment[] | undefined {
+  const attribute = instance?.attributes.find(
+    ({ name }) => name === "generics",
+  );
+  if (attribute === undefined) return [];
+  const [value] = Array.isArray(attribute.value) ? attribute.value : [];
+  if (value?.type !== "Text") return undefined;
+  return scriptComments("generics.ts", `type Generics<${value.raw}\n> = 0;`);
 }
 
 function svelteComments(text: string): Comment[] | undefined {
@@ -67,11 +83,8 @@ function svelteComments(text: string): Comment[] | undefined {
       text: value,
       block: type === "Block",
     }));
-    return [
-      ...script,
-      ...markupComments(root.fragment),
-      ...generics(root, text),
-    ];
+    const typed = generics(root);
+    return typed && [...script, ...markupComments(root.fragment), ...typed];
   } catch {
     return undefined;
   }

@@ -32,6 +32,31 @@ describe("suppression forms", () => {
       "/* eslint-disable\n  no-console,\n  no-alert\n*/",
       ["no-console", "no-alert"],
     ],
+    [`// ${start}\nconst a = 1;\n/* ${end} */`, [start, end]],
+    [`const s = "${start}";`, [start]],
+    ["/**\n * @ts-ignore */", ["@ts-ignore"]],
+    ["/* why\n   @ts-expect-error */", ["@ts-expect-error"]],
+    ["/// @ts-ignore", ["@ts-ignore"]],
+    ["/*\n\n  eslint-disable no-alert */", ["no-alert"]],
+    ["// see eslint-disable no-console and @ts-ignore", []],
+    ["/* we never write svelte-ignore here */", []],
+    ["/* -- eslint-disable */", []],
+    ["/** eslint-disable */", []],
+  ])("reads %j", (text, rules) => {
+    expect(suppressions("a.ts", text)).toEqual(rules);
+  });
+
+  it.each(["ts", "js", "mts", "cts", "mjs", "cjs", "tsx", "jsx"])(
+    "reads .%s files",
+    (extension) => {
+      const file = `a.${extension}`;
+      expect(suppressions(file, "// @ts-ignore")).toEqual(["@ts-ignore"]);
+    },
+  );
+});
+
+describe("inline settings", () => {
+  it.each([
     ["/* eslint no-console: off -- why */", ["eslint no-console"]],
     ["/*eslint no-console:0*/", ["eslint no-console"]],
     [`/* eslint "no-console" : [ "off" ] */`, ["eslint no-console"]],
@@ -48,20 +73,12 @@ describe("suppression forms", () => {
       [`eslint quotes:[error,"a--b"]`, "eslint no-alert"],
     ],
     ["/* eslint {no-alert: off} */", ["eslint {no-alert: off}"]],
-    [`// ${start}\nconst a = 1;\n/* ${end} */`, [start, end]],
-    [`const s = "${start}";`, [start]],
   ])("reads %j", (text, rules) => {
     expect(suppressions("a.ts", text)).toEqual(rules);
   });
+});
 
-  it.each(["ts", "js", "mts", "cts", "mjs", "cjs", "tsx", "jsx"])(
-    "reads .%s files",
-    (extension) => {
-      const file = `a.${extension}`;
-      expect(suppressions(file, "// @ts-ignore")).toEqual(["@ts-ignore"]);
-    },
-  );
-
+describe("where comments are", () => {
   it.each([
     ["<!-- svelte-ignore a11y_autofocus -->", ["a11y_autofocus"]],
     ["{#if a}<!-- svelte-ignore -->{/if}", ["svelte-ignore"]],
@@ -82,6 +99,17 @@ describe("suppression forms", () => {
     [`<!-- ${start} -->\n<p></p>\n<!-- ${end} -->`, [start, end]],
     [`<style>\n  /* ${start} */\n</style>`, [start]],
     ["<p>// @ts-ignore</p>{'/* eslint-disable */'}", []],
+    ["<!-- no svelte-ignore or eslint-disable here -->", []],
+    ["<!--\n  svelte-ignore a11y_autofocus\n-->", ["a11y_autofocus"]],
+    [
+      '<script lang="ts" generics="T, // @ts-ignore\n U"></script>',
+      ["@ts-ignore"],
+    ],
+    [
+      "\uFEFF<script lang='ts' generics='T /* eslint-disable */'></script>",
+      ["eslint-disable"],
+    ],
+    ['<script lang="ts" generics="T extends \'@ts-ignore\'"></script>', []],
   ])("reads Svelte %j", (text, rules) => {
     expect(suppressions("a.svelte", text)).toEqual(rules);
   });
@@ -101,6 +129,15 @@ describe("suppression forms", () => {
   });
 
   it.each([
+    "const p = <p>a<//* eslint-disable */p>;",
+    "const p = <>a<//* eslint-disable */>;",
+    "const p = <a.b></a.b /* eslint-disable */>;",
+    "const p = <p></p>; // eslint-disable",
+  ])("finds the comment in a closing tag: %j", (text) => {
+    expect(suppressions("a.tsx", text)).toEqual(["eslint-disable"]);
+  });
+
+  it.each([
     ["a.ts", "u.replace(/\\/*$/, ''); // @ts-ignore"],
     ["a.ts", "if (a) /`/.test(s); // @ts-ignore"],
     ["a.ts", "const r = i++ / b; // @ts-ignore ` char"],
@@ -114,15 +151,19 @@ describe("suppression forms", () => {
   });
 });
 
-describe("the check", () => {
-  const kept = "// @ts-ignore\nexport {};\n";
-  let repo: Repo;
+const kept = "// @ts-ignore\nexport {};\n";
+let repo: Repo;
+function useRepo(): void {
   beforeEach(() => {
     repo = new Repo({ [approvedList]: "", "web/src/é.ts": kept });
   });
   afterEach(() => {
     repo.remove();
   });
+}
+
+describe("the check", () => {
+  useRepo();
 
   it("passes suppressions that were there, and files that are not code", () => {
     repo.write("web/src/é.ts", `${kept}const a = 1;\n`);
@@ -161,21 +202,6 @@ describe("the check", () => {
     ]);
   });
 
-  it("keeps inline settings apart from disables, whatever their spacing", () => {
-    repo.write(approvedList, entry("server/a.ts", "no-console"));
-    repo.write("server/a.ts", "/* eslint no-console: off */\n");
-    expect(checkSuppressions(repo.root)).toEqual([
-      found("server/a.ts", "eslint no-console"),
-    ]);
-    repo.write(approvedList, entry("server/a.ts", "eslint no-console"));
-    repo.write("server/a.ts", "/*eslint no-console:0*/\n");
-    expect(checkSuppressions(repo.root)).toEqual([]);
-    repo.write("server/a.ts", "/* eslint no-console: [warn] */\n");
-    expect(checkSuppressions(repo.root)).toEqual([
-      found("server/a.ts", "eslint no-console:[warn]"),
-    ]);
-  });
-
   it("reports a file it cannot parse", () => {
     repo.write("web/a.ts", "const = ;\n");
     repo.write("web/b.svelte", "<div>\n");
@@ -203,5 +229,24 @@ describe("the check", () => {
     expect(() => checkSuppressions(repo.root)).toThrow("ENOENT");
     repo.git("branch", "--delete", "main");
     expect(() => checkSuppressions(repo.root)).toThrow("to compare against");
+  });
+});
+
+describe("approving inline settings", () => {
+  useRepo();
+
+  it("keeps inline settings apart from disables, whatever their spacing", () => {
+    repo.write(approvedList, entry("server/a.ts", "no-console"));
+    repo.write("server/a.ts", "/* eslint no-console: off */\n");
+    expect(checkSuppressions(repo.root)).toEqual([
+      found("server/a.ts", "eslint no-console"),
+    ]);
+    repo.write(approvedList, entry("server/a.ts", "eslint no-console"));
+    repo.write("server/a.ts", "/*eslint no-console:0*/\n");
+    expect(checkSuppressions(repo.root)).toEqual([]);
+    repo.write("server/a.ts", "/* eslint no-console: [warn] */\n");
+    expect(checkSuppressions(repo.root)).toEqual([
+      found("server/a.ts", "eslint no-console:[warn]"),
+    ]);
   });
 });

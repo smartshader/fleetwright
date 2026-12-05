@@ -9,10 +9,15 @@ import { git } from "./git.ts";
 
 const approvedList = "docs/architecture/approved-suppressions.toml";
 const code = /\.(?:[cm]?[jt]s|[jt]sx|svelte)$/i;
-// The compiler takes the one that skips a whole file in any case.
-const typeDirectives = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
+// Each tool reads a directive only where a comment starts, so one named further
+// on in prose is not one. TypeScript starts at any line of a block comment, after
+// slashes and asterisks, and takes some in any case.
+const typeDirectives = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"].map(
+  (name) => ({ name, at: new RegExp(`^[\\s/*]*${name}`, "im") }),
+);
 // These can name the rules they switch off.
-const namedDirectives = ["eslint-disable", "svelte-ignore"];
+const namedDirective =
+  /^\s*(eslint-disable|svelte-ignore)(?:-next-line|-line)?/;
 
 // Strings, punctuation and words, so that spacing makes no difference.
 const settingTokens =
@@ -44,14 +49,14 @@ function inlineSettings(text: string): string[] {
 }
 
 function commentRules({ text, block }: Comment): string[] {
-  const lower = text.toLowerCase();
-  const rules = typeDirectives.filter((name) => lower.includes(name));
-  for (const directive of namedDirectives) {
-    const at = text.indexOf(directive);
-    if (at < 0) continue;
-    const rest = text.slice(at + directive.length);
+  const rules = typeDirectives
+    .filter(({ at }) => at.test(text))
+    .map(({ name }) => name);
+  const named = namedDirective.exec(text);
+  if (named) {
+    const [matched, directive = ""] = named;
     // `--` starts the reason.
-    const [list = ""] = rest.replace(/^-(?:next-)?line/, "").split("--");
+    const [list = ""] = text.slice(matched.length).split("--");
     const names = list.split(/[\s,]+/).filter((name) => name !== "");
     rules.push(...(names.length > 0 ? names : [directive]));
   }
