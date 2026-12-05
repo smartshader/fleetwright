@@ -1,0 +1,9 @@
+{
+  // core/ source does no IO, so it compiles without Node or DOM types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": [] },
+  // An empty list keeps tsc from failing while core/ has no source.
+  "files": [],
+  "include": ["core/*/src"],
+  "exclude": ["**/node_modules", "**/*.test.ts", "core/app/src/conformance"]
+}
