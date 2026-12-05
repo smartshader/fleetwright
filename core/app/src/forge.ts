@@ -112,6 +112,37 @@ export interface IssueDetails {
   readonly dependsOn: readonly IssueNumber[];
 }
 
+/** A pull request to open. */
+export interface NewPullRequest {
+  /** The issue to link it to. */
+  readonly issue: IssueRef;
+  /** The task branch to open it from. */
+  readonly branch: string;
+  /** Its title. */
+  readonly title: string;
+  /** Its description. */
+  readonly body: string;
+}
+
+/** Progress to report on an issue. */
+export type Status =
+  | {
+      /** Work has started. */
+      readonly kind: "started";
+    }
+  | {
+      /** A pull request is open. */
+      readonly kind: "pull_request_opened";
+      /** The pull request. */
+      readonly pullRequest: PullRequestRef;
+    }
+  | {
+      /** The work failed. */
+      readonly kind: "failed";
+      /** Why. It is published on the forge, so it must hold no secret. */
+      readonly reason: string;
+    };
+
 /** The code host. Every operation fails by rejecting with a `PortError`. */
 export interface ForgePort {
   /**
@@ -132,4 +163,14 @@ export interface ForgePort {
    * were written by a maintainer, in no particular order.
    */
   eligibleIssues(repo: Repository): Promise<IssueDetails[]>;
+
+  /**
+   * Opens a pull request from a task branch, linked to its issue. Fails with
+   * `NotFound` if the issue or the branch does not exist, and with `Conflict`
+   * if the branch already has an open pull request.
+   */
+  openPullRequest(newPullRequest: NewPullRequest): Promise<PullRequestRef>;
+
+  /** Comments on an issue. Fails with `NotFound` if there is none. */
+  postStatus(issue: IssueRef, status: Status): Promise<void>;
 }

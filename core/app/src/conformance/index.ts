@@ -3,6 +3,7 @@
 // Only tests import this.
 export * from "./forge-inbound-suite.ts";
 export * from "./forge-issue-suite.ts";
+export * from "./forge-write-suite.ts";
 export * from "./memory-forge.ts";
 export * from "./memory-store.ts";
 export * from "./store-suite.ts";
