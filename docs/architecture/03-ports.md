@@ -37,8 +37,8 @@ Runs a task somewhere isolated.
 | Operation | Purpose |
 |---|---|
 | `start(runSpec)` | Start a run and return a `SandboxHandle` (plain data, for example a job identifier). |
-| `status(handle)` | Report `Pending`, `Running`, `Succeeded`, `Failed` or `TimedOut`. |
-| `cancel(handle)` | Stop a run. |
+| `status(handle)` | Report `Pending`, `Running`, `Succeeded`, `Failed`, `TimedOut` or `Cancelled`. |
+| `cancel(handle)` | Stop a pending or running run, which then ends as `Cancelled`, possibly not at once. A finished run is left as it is. See [decision 0014](decisions/0014-cancelled-sandbox-status.md). |
 
 `RunSpec` carries the repository, issue, branch name, model, any review
 feedback, the agent invocation (below) and a short-lived run token.
