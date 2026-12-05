@@ -1,8 +1,12 @@
 // Repository checks, run as `node scripts/check/main.ts <check>` by `just check`.
 import path from "node:path";
+import { checkCommits } from "./commits.ts";
 import { checkDependencies } from "./deps.ts";
 
-const checks = new Map([["deps", checkDependencies]]);
+const checks = new Map([
+  ["commits", checkCommits],
+  ["deps", checkDependencies],
+]);
 const name = process.argv[2] ?? "";
 const check = checks.get(name);
 if (check === undefined) {
