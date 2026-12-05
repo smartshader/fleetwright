@@ -1,0 +1,83 @@
+// Skips that are not written as a chain on a test function: through the
+// context a test is given, and through the options of its call.
+import ts from "typescript";
+import { canonical, nameOf, skipping } from "./testsyntax.ts";
+
+const isFunction = (
+  node: ts.Node,
+): node is ts.ArrowFunction | ts.FunctionExpression =>
+  ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+
+// `ctx.skip` where the context has a name, or the local that `skip` is bound to.
+function contextUse(
+  parameter: ts.BindingName,
+): ((node: ts.Node) => boolean) | undefined {
+  if (ts.isIdentifier(parameter)) {
+    return (node) =>
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === "skip" &&
+      node.expression.getText() === parameter.text;
+  }
+  if (ts.isArrayBindingPattern(parameter)) return undefined;
+  const locals = parameter.elements
+    .filter((e) => nameOf(e.propertyName ?? e.name) === "skip")
+    .map((e) => e.name.getText());
+  return (node) => ts.isIdentifier(node) && locals.includes(node.text);
+}
+
+/** The skips a test or hook makes through the context at `position`. */
+export function contextSkips(fn: ts.Node, position: number): string[] {
+  if (!isFunction(fn)) return [];
+  const parameter = fn.parameters[position]?.name;
+  const used = parameter && contextUse(parameter);
+  if (!used) return [];
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (used(node)) {
+      const { parent } = node;
+      const args =
+        ts.isCallExpression(parent) && parent.expression === node
+          ? parent.arguments
+          : undefined;
+      found.push(
+        `context.skip${args ? `(${args.map(canonical).join(",")})` : ""}`,
+      );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(fn.body);
+  return found;
+}
+
+// A property that may switch a skip on: one named for it, unless it is plainly
+// `false`, or one whose name cannot be read.
+function switches(property: ts.ObjectLiteralElementLike): boolean {
+  const { name } = property;
+  if (name === undefined || ts.isComputedPropertyName(name)) return true;
+  if (!skipping.includes(nameOf(name))) return false;
+  return !(
+    ts.isPropertyAssignment(property) &&
+    property.initializer.kind === ts.SyntaxKind.FalseKeyword
+  );
+}
+
+/** The skips among the options passed to a test or suite call. */
+export function optionSkips(args: readonly ts.Expression[]): string[] {
+  const [, middle, last] = args;
+  // Options held elsewhere cannot be read, so they are reported.
+  if (
+    middle &&
+    last &&
+    isFunction(last) &&
+    !isFunction(middle) &&
+    !ts.isObjectLiteralExpression(middle)
+  ) {
+    return [`options ${canonical(middle)}`];
+  }
+  return args
+    .slice(1)
+    .filter(ts.isObjectLiteralExpression)
+    .flatMap((options) =>
+      options.properties.filter(switches).map((p) => `{${canonical(p)}}`),
+    );
+}
