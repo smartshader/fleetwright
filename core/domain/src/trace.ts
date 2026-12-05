@@ -48,6 +48,8 @@ const outcomeSchema = z.discriminatedUnion(
   { error: "must be a run outcome" },
 );
 
+// Payload and envelope names are the stored ones of schema version 1, which
+// may not be renamed.
 const bodySchema = z.discriminatedUnion(
   "kind",
   [
@@ -57,26 +59,26 @@ const bodySchema = z.discriminatedUnion(
     ),
     // Also holds agent output the parser does not recognise.
     event("agent.message", fields({ text })),
-    event("agent.tool_call", fields({ tool: text, inputSummary: text })),
+    event("agent.tool_call", fields({ tool: text, input_summary: text })),
     event(
       "agent.tool_result",
       fields({
         tool: text,
         outcome: z.enum(["success", "failure"], "must be a tool outcome"),
-        outputSummary: text,
+        output_summary: text,
       }),
     ),
     event(
       "file.edited",
       // The path is relative to the repository root.
-      fields({ path: text, linesAdded: count, linesRemoved: count }),
+      fields({ path: text, lines_added: count, lines_removed: count }),
     ),
     event(
       "command.ran",
       fields({
         command: text,
         // Null if the process did not exit normally.
-        exitCode: z
+        exit_code: z
           .int32("must be a 32 bit whole number or null")
           .nullable()
           .default(null),
@@ -91,10 +93,10 @@ const bodySchema = z.discriminatedUnion(
     event(
       "usage.reported",
       fields({
-        inputTokens: count,
-        outputTokens: count,
+        input_tokens: count,
+        output_tokens: count,
         // Millionths of a US dollar, or null if the agent reports no cost.
-        costUsdMicros: count.nullable().default(null),
+        cost_usd_micros: count.nullable().default(null),
       }),
     ),
     event("run.finished", outcomeSchema),
@@ -111,7 +113,7 @@ export type TraceKind = TraceBody["kind"];
 const envelopeSchema = z.object(
   {
     schema: z.literal(traceSchemaVersion, "is not a known schema version"),
-    runId: runIdSchema,
+    run_id: runIdSchema,
     seq: seqSchema,
     at: timestampSchema,
   },
@@ -123,7 +125,15 @@ type Envelope = Readonly<z.output<typeof envelopeSchema>>;
 export type StoredTraceEvent = Envelope & TraceBody;
 
 /** The fields needed to create a trace event. */
-export type NewTraceEvent = Omit<Envelope, "schema"> & TraceBody;
+export type NewTraceEvent = Readonly<{
+  /** The run the event belongs to. */
+  runId: RunId;
+  /** Position in the run. */
+  seq: Seq;
+  /** When it happened. */
+  at: Timestamp;
+}> &
+  TraceBody;
 
 // A finer duration is cut off, because refusing it would lose the whole event.
 // Negative ones are left for validation to refuse.
@@ -146,14 +156,18 @@ export class TraceEvent {
    * to whole milliseconds.
    */
   static create(fields: NewTraceEvent): TraceEvent {
+    const { runId, seq, at, kind } = fields;
     const payload =
       fields.kind === "command.ran"
         ? { ...fields.payload, duration: wholeMillis(fields.payload.duration) }
         : fields.payload;
     return TraceEvent.restore({
-      ...fields,
-      payload,
       schema: traceSchemaVersion,
+      run_id: runId,
+      seq,
+      at,
+      kind,
+      payload,
     });
   }
 
@@ -172,7 +186,7 @@ export class TraceEvent {
 
   /** The run the event belongs to. */
   get runId(): RunId {
-    return this.envelope.runId;
+    return this.envelope.run_id;
   }
 
   /** Position in the run. */

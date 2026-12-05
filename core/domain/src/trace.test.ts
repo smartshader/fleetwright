@@ -31,19 +31,19 @@ const bodies: { [K in TraceKind]: Extract<TraceBody, { kind: K }> } = {
   "agent.message": { kind: "agent.message", payload: { text: "hello" } },
   "agent.tool_call": {
     kind: "agent.tool_call",
-    payload: { tool: "bash", inputSummary: "ls" },
+    payload: { tool: "bash", input_summary: "ls" },
   },
   "agent.tool_result": {
     kind: "agent.tool_result",
-    payload: { tool: "bash", outcome: "success", outputSummary: "src" },
+    payload: { tool: "bash", outcome: "success", output_summary: "src" },
   },
   "file.edited": {
     kind: "file.edited",
-    payload: { path: "src/index.ts", linesAdded: 3, linesRemoved: 0 },
+    payload: { path: "src/index.ts", lines_added: 3, lines_removed: 0 },
   },
   "command.ran": {
     kind: "command.ran",
-    payload: { command: "just check", exitCode: -1, duration: 2_000 },
+    payload: { command: "just check", exit_code: -1, duration: 2_000 },
   },
   "test.result": {
     kind: "test.result",
@@ -51,7 +51,7 @@ const bodies: { [K in TraceKind]: Extract<TraceBody, { kind: K }> } = {
   },
   "usage.reported": {
     kind: "usage.reported",
-    payload: { inputTokens: 100, outputTokens: 20, costUsdMicros: 5 },
+    payload: { input_tokens: 100, output_tokens: 20, cost_usd_micros: 5 },
   },
   "run.finished": {
     kind: "run.finished",
@@ -59,7 +59,13 @@ const bodies: { [K in TraceKind]: Extract<TraceBody, { kind: K }> } = {
   },
 };
 
-const stored = (body: object) => ({ schema: 1, ...envelope, ...body });
+const stored = (body: object) => ({
+  schema: 1,
+  run_id: envelope.runId,
+  seq: envelope.seq,
+  at: envelope.at,
+  ...body,
+});
 const message = stored(bodies["agent.message"]);
 
 function ran(changes: object) {
@@ -114,8 +120,8 @@ describe("TraceEvent", () => {
 
   it("reads a missing exit code or cost as null", () => {
     for (const [kind, key] of [
-      ["command.ran", "exitCode"],
-      ["usage.reported", "costUsdMicros"],
+      ["command.ran", "exit_code"],
+      ["usage.reported", "cost_usd_micros"],
     ] as const) {
       const payload = { ...bodies[kind].payload, [key]: undefined };
       const event = TraceEvent.restore(stored({ kind, payload }));
@@ -142,7 +148,7 @@ describe("TraceEvent", () => {
   });
 
   it.each([
-    [{ runId: "3" }, "runId", /UUID/],
+    [{ run_id: "3" }, "run_id", /UUID/],
     [{ at: 1.5 }, "at", /milliseconds/],
     [{ kind: "agent.thought" }, "kind", /trace event kind/],
     [{ payload: null }, "payload", /object/],
@@ -154,10 +160,10 @@ describe("TraceEvent", () => {
   it.each([
     ["run.started", { model: " " }, "model", /non-empty/],
     ["agent.tool_result", { outcome: "maybe" }, "outcome", /tool outcome/],
-    ["file.edited", { linesAdded: -1 }, "linesAdded", /zero or greater/],
-    ["command.ran", { exitCode: 2 ** 31 }, "exitCode", /32 bit/],
+    ["file.edited", { lines_added: -1 }, "lines_added", /zero or greater/],
+    ["command.ran", { exit_code: 2 ** 31 }, "exit_code", /32 bit/],
     ["test.result", { passed: 1.5 }, "passed", /whole number/],
-    ["usage.reported", { inputTokens: "1" }, "inputTokens", /whole number/],
+    ["usage.reported", { input_tokens: "1" }, "input_tokens", /whole number/],
     ["run.finished", { reason: undefined }, "reason", /string/],
     ["run.finished", { outcome: "lost" }, "outcome", /run outcome/],
   ] as const)("refuses a bad %s payload %o", (kind, changes, key, reason) => {
@@ -166,12 +172,49 @@ describe("TraceEvent", () => {
   });
 });
 
+describe("the stored form", () => {
+  // Written out, so that renaming a field cannot rename the expectation too.
+  const payloads: Record<TraceKind, object> = {
+    "run.started": { agent: "a", model: "opus", sandbox: "ci" },
+    "agent.message": { text: "t" },
+    "agent.tool_call": { tool: "bash", input_summary: "ls" },
+    "agent.tool_result": {
+      tool: "bash",
+      outcome: "success",
+      output_summary: "src",
+    },
+    "file.edited": { path: "p", lines_added: 3, lines_removed: 1 },
+    "command.ran": { command: "c", exit_code: 1, duration: 5 },
+    "test.result": { passed: 1, failed: 2, skipped: 3 },
+    "usage.reported": {
+      input_tokens: 1,
+      output_tokens: 2,
+      cost_usd_micros: 3,
+    },
+    "run.finished": { outcome: "failed", reason: "r" },
+  };
+  const names = {
+    schema: 1,
+    run_id: "0190b3c4-7d2e-7a10-8f3b-2c9d4e5f6a7b",
+    seq: 1,
+    at: 1_000,
+  };
+
+  it.each(Object.entries(payloads))(
+    "keeps every name of %s",
+    (kind, payload) => {
+      const input = { ...names, kind, payload };
+      expect(TraceEvent.restore(input).toStored()).toStrictEqual(input);
+    },
+  );
+});
+
 describe("a command duration", () => {
   const create = (duration: number) =>
     TraceEvent.create({
       ...envelope,
       kind: "command.ran",
-      payload: { command: "x", exitCode: null, duration },
+      payload: { command: "x", exit_code: null, duration },
     });
 
   it.each([
