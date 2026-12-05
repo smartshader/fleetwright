@@ -22,7 +22,8 @@ export const runIdSchema = id.brand<"RunId">();
 /** Identifies a run. */
 export type RunId = z.output<typeof runIdSchema>;
 
-const timestampSchema = z.int(millis).brand<"Timestamp">();
+/** The schema of a time. */
+export const timestampSchema = z.int(millis).brand<"Timestamp">();
 /** A point in time, in milliseconds since the Unix epoch. */
 export type Timestamp = z.output<typeof timestampSchema>;
 
