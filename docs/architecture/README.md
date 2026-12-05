@@ -8,6 +8,9 @@ Fleetwright turns issues into pull requests using the coding agent a team
 already pays for. The MVP does exactly that and nothing more: issue in, pull
 request out.
 
+The move from Rust to TypeScript is under way (issues #57 to #68, then the rest
+of #42). See [decision 0012](decisions/0012-typescript-only.md).
+
 ## Read in this order
 
 | File | What it settles |

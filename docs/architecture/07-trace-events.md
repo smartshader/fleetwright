@@ -23,7 +23,7 @@ run, because later cost views, scorecards and tuning advice are built on them.
 | `agent.tool_call` | Tool name, a summary of the input |
 | `agent.tool_result` | Tool name, success or failure, a summary of the output |
 | `file.edited` | Path, lines added, lines removed |
-| `command.ran` | Command, exit code, duration |
+| `command.ran` | Command, exit code, duration in whole milliseconds |
 | `test.result` | Passed, failed and skipped counts |
 | `usage.reported` | Input tokens, output tokens, and cost if the agent reports it |
 | `run.finished` | Outcome, and a reason on failure |
@@ -43,5 +43,5 @@ run, because later cost views, scorecards and tuning advice are built on them.
 ## Streaming to the browser
 
 The API serves a run's events over server-sent events in the AI SDK stream
-format, with each trace event as a custom data part. The web app only renders
-them.
+format, using the `ai` package's helpers, with each trace event as a custom
+data part. The web app only renders them.

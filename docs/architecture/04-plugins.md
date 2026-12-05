@@ -1,6 +1,6 @@
 # Plugin model
 
-A plugin is one crate under `plugins/` that implements one port.
+A plugin is one workspace package under `plugins/` that implements one port.
 
 ## Extension points
 
@@ -13,7 +13,7 @@ A plugin is one crate under `plugins/` that implements one port.
 
 ## The contract
 
-Every plugin crate:
+Every plugin package:
 
 1. Is named `<extension-point>-<name>` and lives in `plugins/<that name>/`.
 2. Depends on `app` and `domain` only, plus its own external libraries.
@@ -27,27 +27,25 @@ Every plugin crate:
 
 ## Registration
 
-`crates/server` is the composition root. It holds one list of `register` calls.
+`server/` is the composition root. It imports each plugin statically and holds
+one list of `register` calls.
 Configuration says which plugin is active for each extension point:
 
-```toml
-[plugins]
-forge = "github"
-agent = "claude"
-sandbox = "ci"
-store = "postgres"
+```json
+{ "plugins": { "forge": "github", "agent": "claude", "sandbox": "ci", "store": "postgres" } }
 ```
 
-Adding a plugin is: a new crate, one line in the server's list, one entry in
+Adding a plugin is: a new package, one line in the server's list, one entry in
 [dependencies.toml](dependencies.toml). Removing one is the reverse.
 
 ## Conformance suites
 
-`crates/app` ships a test suite per extension point, written against the port
-trait, together with an in-memory fake of each port. Both sit behind the
-`conformance` feature so normal builds do not include them. Each plugin runs the suite against its own implementation. The suite is
-the definition of correct behaviour: for example, that `claim_next` never hands
-the same task to two callers, or that `verify_delivery` rejects a bad signature.
+`core/app` ships a Vitest suite per extension point, written against the port
+interface, together with an in-memory fake of each port. Both are exported from
+`@fleetwright/app/conformance`, which only tests import. Each plugin runs the
+suite against its own implementation. The suite is the definition of correct
+behaviour: for example, that `claimNext` never hands the same task to two
+callers, or that `verifyDelivery` rejects a bad signature.
 
 A plugin that needs a real external service to pass (a database, a forge) runs
 the suite against a throwaway instance, never against production. The store
@@ -56,6 +54,6 @@ provide.
 
 ## Compiled in, for now
 
-MVP plugins are ordinary crates linked into the server binary. There is no
-dynamic loading. Out-of-process plugins for third parties are a later design
+MVP plugins are ordinary packages the server imports. There is no dynamic
+loading. Out-of-process plugins for third parties are a later design
 issue; ports already pass plain data so that step does not change the core.

@@ -3,6 +3,10 @@
 Fleetwright turns issues into pull requests using the coding agent a team
 already pays for. The MVP does exactly that: issue in, pull request out.
 
+It is a small proof of concept written in TypeScript only. The move from Rust is
+under way: see
+[decision 0012](docs/architecture/decisions/0012-typescript-only.md).
+
 ## An AI-driven project
 
 Most of the code in this repository is written by coding agents, and the

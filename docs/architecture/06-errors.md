@@ -1,7 +1,7 @@
 # Error model
 
-Each layer has its own error type. Errors are values with a kind, never bare
-strings.
+Each layer has its own error class. Errors are thrown, carry a kind and are
+never bare strings.
 
 | Layer | Type | Kinds |
 |---|---|---|
@@ -14,7 +14,7 @@ strings.
 
 - A plugin maps its library's errors to `PortError` at its edge. No database,
   HTTP or forge error type appears in a port signature.
-- `PortError::Unavailable` means "try again later". The scheduler may retry it.
+- A `PortError` of kind `Unavailable` means "try again later". The scheduler may retry it.
   Every other kind is final for that operation.
 - A use case never matches on a plugin-specific detail. If it needs to tell two
   cases apart, the port gets a new kind, through a decision record.
@@ -23,8 +23,9 @@ strings.
 
 ## Rules
 
-- No string errors and no catch-all error types in `domain`, `app` or plugins.
-- No error is swallowed. It is handled, returned, or logged with its kind and
-  then returned.
-- No `unwrap` or `expect` outside tests and the server's startup code.
-- Secrets never appear in error messages or logs.
+- Only typed errors are thrown. No plain `Error` in `domain`, `app` or plugins.
+- No error is swallowed. It is handled, rethrown, or logged with its kind and
+  then rethrown. No promise is left floating.
+- No non-null assertions.
+- Secrets never appear in error messages or logs. An error's reason is fixed
+  text written in the code.
