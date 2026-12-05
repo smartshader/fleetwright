@@ -3,5 +3,6 @@
 export * from "./agent.ts";
 export * from "./error.ts";
 export * from "./forge.ts";
+export * from "./registry.ts";
 export * from "./sandbox.ts";
 export * from "./store.ts";
