@@ -5,6 +5,9 @@ import type { AgentOutput } from "./agent-suite.ts";
 /**
  * An agent that is no real program, for tests. It is also its own
  * `AgentOutput`, and a test chooses what each line of output means.
+ *
+ * Unlike a real agent it is stateful: it remembers the lines it has made, and
+ * only the instance that made a line reads it back as more than a message.
  */
 export class InMemoryAgent implements AgentPort, AgentOutput {
   private readonly lines = new Map<string, readonly TraceBody[]>();
