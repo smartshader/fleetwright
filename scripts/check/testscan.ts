@@ -215,12 +215,16 @@ function record(chain: Chain, names: Names, file: string, scan: Scan): void {
   const { root, written, titled } = chain;
   const args = titled?.arguments ?? [];
   const [first] = args;
-  const title = first ? canonical(first) : "";
+  // A hook has no title, and its first argument is its body.
+  const hook = hooks.includes(root);
+  const title = first && !hook ? canonical(first) : "";
   const add = (...found: string[]): void => {
     for (const skip of found)
       scan.skips.push({ skip: `${skip} ${title}`.trim(), test: title });
   };
-  if (hooks.includes(root)) {
+  if (hook) {
+    // Counted under the empty title, so a skip only leaves with its hook.
+    if (chain.called) scan.titles.push(title);
     add(
       ...args.flatMap((fn) => contextSkips(fn, 0)).map((s) => `${root} ${s}`),
     );

@@ -64,6 +64,9 @@ describe("less direct skip forms", () => {
     "it('x', ({ sk\\u0069p: s }) => s())",
     "it('x', { ...shared }, f)",
     "it('x', shared, async () => {})",
+    "it('x', shared, f)",
+    "it('x', f, shared)",
+    "it('x', async () => {}, shared)",
     "it('x', (ctx) => { ctx.skip(); })",
     "it('x', (ctx) => { ctx['skip'](); })",
     "it('x', (ctx) => { const { skip: s } = ctx; s(); })",
@@ -87,6 +90,8 @@ describe("less direct skip forms", () => {
     "it('x', { timeout: 5, skip: false }, f)",
     "it.each(rows)('x', (row) => row.skip)",
     "it('x', () => list.skip(1))",
+    "it('x', f, 30_000)",
+    "it('x', async () => {}, 60 * 1000)",
   ])("passes %j", (text) => {
     expect(skips(text)).toEqual([]);
   });

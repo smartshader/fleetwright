@@ -74,18 +74,26 @@ function switches(property: ts.ObjectLiteralElementLike): boolean {
   );
 }
 
+// A number, or sums and products of numbers: a timeout.
+const isNumber = (node: ts.Node): boolean =>
+  ts.isNumericLiteral(node) ||
+  (ts.isBinaryExpression(node) && isNumber(node.left) && isNumber(node.right));
+
 /** The skips among the options passed to a test or suite call. */
 export function optionSkips(args: readonly ts.Expression[]): string[] {
   const [, middle, last] = args;
-  // Options held elsewhere cannot be read, so they are reported.
+  // After a title come options and a body, or a body and a timeout. Options
+  // held elsewhere cannot be read, so a call that may take some is reported.
   if (
     middle &&
     last &&
-    isFunction(last) &&
-    !isFunction(middle) &&
-    !ts.isObjectLiteralExpression(middle)
+    !ts.isObjectLiteralExpression(middle) &&
+    !ts.isObjectLiteralExpression(last) &&
+    !isNumber(last)
   ) {
-    return [`options ${canonical(middle)}`];
+    const unread = [middle, last].filter((a) => !isFunction(a));
+    if (unread.length > 0)
+      return [`options ${unread.map(canonical).join(",")}`];
   }
   return args
     .slice(1)

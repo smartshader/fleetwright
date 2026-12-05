@@ -144,6 +144,25 @@ describe("new skips", () => {
     expect(check({ [a]: skip + other }, { [a]: other, [b]: skip })).toEqual([]);
   });
 
+  const hook = (body: string) => `beforeEach((c) => { c.skip(); ${body} });\n`;
+  const inHook = "beforeEach context.skip()";
+
+  it("lets the body of a hook that skips be edited", () => {
+    expect(check({ [a]: hook("one()") }, { [a]: hook("two()") })).toEqual([]);
+  });
+
+  it("reports a skip newly put in a hook", () => {
+    const after = { [a]: hook("") + hook("") };
+    expect(check({ [a]: hook("") }, after)).toEqual([added(a, inHook)]);
+  });
+
+  it("lets a hook skip move with its hook, not off one that stays", () => {
+    const before = { [a]: hook("") };
+    expect(check(before, { [a]: "", [b]: hook("") })).toEqual([]);
+    const after = { [a]: "beforeEach(() => {});", [b]: hook("") };
+    expect(check(before, after)).toEqual([added(b, inHook)]);
+  });
+
   it("does not let a skip taken off one test cover another of its name", () => {
     expect(check({ [a]: skip }, { [a]: x, [b]: skip })).toEqual([added(b)]);
   });
