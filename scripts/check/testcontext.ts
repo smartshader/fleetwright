@@ -8,15 +8,28 @@ const isFunction = (
 ): node is ts.ArrowFunction | ts.FunctionExpression =>
   ts.isArrowFunction(node) || ts.isFunctionExpression(node);
 
-// `ctx.skip` where the context has a name, or the local that `skip` is bound to.
+// `ctx.skip` however it is taken, where the context has a name, or the local that
+// `skip` is bound to.
 function contextUse(
   parameter: ts.BindingName,
 ): ((node: ts.Node) => boolean) | undefined {
   if (ts.isIdentifier(parameter)) {
-    return (node) =>
-      ts.isPropertyAccessExpression(node) &&
-      node.name.text === "skip" &&
-      node.expression.getText() === parameter.text;
+    const context = (node?: ts.Node): boolean =>
+      node?.getText() === parameter.text;
+    const skip = (node: ts.Node): boolean => nameOf(node) === "skip";
+    return (node) => {
+      if (ts.isPropertyAccessExpression(node))
+        return skip(node.name) && context(node.expression);
+      if (ts.isElementAccessExpression(node))
+        return skip(node.argumentExpression) && context(node.expression);
+      // `const { skip } = ctx`
+      return (
+        ts.isBindingElement(node) &&
+        skip(node.propertyName ?? node.name) &&
+        ts.isVariableDeclaration(node.parent.parent) &&
+        context(node.parent.parent.initializer)
+      );
+    };
   }
   if (ts.isArrayBindingPattern(parameter)) return undefined;
   const locals = parameter.elements

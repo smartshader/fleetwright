@@ -65,6 +65,8 @@ describe("less direct skip forms", () => {
     "it('x', { ...shared }, f)",
     "it('x', shared, async () => {})",
     "it('x', (ctx) => { ctx.skip(); })",
+    "it('x', (ctx) => { ctx['skip'](); })",
+    "it('x', (ctx) => { const { skip: s } = ctx; s(); })",
     "it('x', ({ skip }) => { skip('why'); })",
     "it.for(rows)('x', (row, context) => context.skip())",
     "beforeEach((ctx) => { ctx.skip(); })",
