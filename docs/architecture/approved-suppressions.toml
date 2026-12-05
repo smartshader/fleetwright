@@ -1,10 +1,14 @@
 # Approved lint suppressions.
 #
-# The diff check fails on any suppression not listed here. Each entry names the
-# file, the rule and the reason. Adding one needs the owner's approval.
-# See 08-enforcement.md and decision 0013.
+# The suppression check fails on any new suppression not listed here. Each entry
+# names the file, the rule and the reason, and covers one occurrence. The rule is
+# the name the comment switches off, or the directive itself if it names none.
+# For a rule set by an inline `eslint` comment it is `eslint` and the rule name,
+# as in `eslint no-console`; if the comment does not turn the rule off, the value
+# follows without spaces, as in `eslint max-lines:[error,500]`.
+# Adding one needs the owner's approval. See 08-enforcement.md and decision 0013.
 #
 # [[suppression]]
-# file = "crates/example/src/lib.rs"
-# rule = "clippy::too_many_lines"
+# file = "server/src/example.ts"
+# rule = "no-console"
 # reason = "Why this one case is acceptable."

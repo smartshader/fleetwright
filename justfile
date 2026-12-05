@@ -6,9 +6,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Run every local check: audit, duplication, format, lint, type check and tests.
 default: check
 
-# Repository checks, audit and duplication, then format, lint, layers, type check
-# and test.
-check: repo-checks audit duplication ts-fmt-check ts-lint ts-layers ts-typecheck ts-test
+# Repository checks, suppressions, audit and duplication, then format, lint,
+# layers, type check and test.
+check: repo-checks suppressions audit duplication ts-fmt-check ts-lint ts-layers ts-typecheck ts-test
 
 # Rewrite files to the expected formatting.
 fmt: install
@@ -25,6 +25,10 @@ repo-checks:
     node scripts/check/main.ts commits
     node scripts/check/main.ts records
     node scripts/check/main.ts diff
+
+# No new lint suppression or duplication-ignore marker outside the approved list.
+suppressions: install
+    node scripts/check/main.ts suppressions
 
 # npm advisories.
 audit: install
