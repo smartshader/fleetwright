@@ -2,10 +2,14 @@
 import path from "node:path";
 import { checkCommits } from "./commits.ts";
 import { checkDependencies } from "./deps.ts";
+import { checkDiff } from "./diff.ts";
+import { checkRecords } from "./records.ts";
 
 const checks = new Map([
   ["commits", checkCommits],
   ["deps", checkDependencies],
+  ["diff", checkDiff],
+  ["records", checkRecords],
 ]);
 const name = process.argv[2] ?? "";
 const check = checks.get(name);

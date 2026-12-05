@@ -29,15 +29,19 @@ function isObject(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readObject(file: string): Json {
+function parseObject(file: string, text: string): Json {
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(file, "utf8"));
+    value = JSON.parse(text);
   } catch (cause) {
     throw new Error(`cannot read ${file}`, { cause });
   }
   if (!isObject(value)) throw new Error(`${file} is not a JSON object`);
   return value;
+}
+
+function readObject(file: string): Json {
+  return parseObject(file, readFileSync(file, "utf8"));
 }
 
 /** The package a spec installs under `name`, and whether its source is allowed. */
@@ -57,6 +61,22 @@ function resolve(name: string, spec: string): { name: string; ok: boolean } {
     };
   }
   return { name, ok: range.test(spec) };
+}
+
+/** The packages a manifest's text depends on, an alias read as its target. */
+export function dependencyNames(file: string, text: string): Set<string> {
+  if (text.trim() === "") return new Set();
+  const manifest = parseObject(file, text);
+  return new Set(
+    Object.keys(tables).flatMap((table) => {
+      const listed = manifest[table];
+      if (!isObject(listed)) return [];
+      return Object.entries(listed).map(
+        ([key, spec]) =>
+          resolve(key, typeof spec === "string" ? spec : "").name,
+      );
+    }),
+  );
 }
 
 function checkManifest(label: string, manifest: Json, entry: Json): string[] {

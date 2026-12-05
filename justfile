@@ -18,10 +18,13 @@ fmt: install
 install:
     pnpm install --frozen-lockfile
 
-# Repository checks in scripts/check/: the dependency allowlist and commit messages.
+# Repository checks in scripts/check/: the dependency allowlist, commit messages,
+# decision records, and the size cap and one component.
 repo-checks:
     node scripts/check/main.ts deps
     node scripts/check/main.ts commits
+    node scripts/check/main.ts records
+    node scripts/check/main.ts diff
 
 # npm advisories.
 audit: install
