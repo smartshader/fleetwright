@@ -12,10 +12,15 @@ const tables = {
   devDependencies: ["dev"],
   peerDependencies: ["deps", "dev"],
 };
-// Accepting only version ranges refuses `*`, tags, paths, git and URL sources.
+// Accepting only bounded ranges refuses `*`, tags, paths, git and URL sources.
+// Each `||` alternative is one version (exact, partial, `^` or `~`), a hyphen
+// range, or a floor then a ceiling (`>=1 <3`). A lone `>=` admits every later
+// release and a lone `<` every earlier one, so neither passes.
 const version = String.raw`v?\d+(\.(\d+|[xX*]))*(-[\w.-]+)?(\+[\w.-]+)?`;
-const comparator = String.raw`([\^~]|[<>]=?|=)?\s*${version}`;
-const alternative = String.raw`\s*${comparator}(\s+(-\s+)?${comparator})*\s*`;
+const single = String.raw`([\^~=]\s*)?${version}`;
+const hyphen = String.raw`${version}\s+-\s+${version}`;
+const between = String.raw`>=?\s*${version}\s+<=?\s*${version}`;
+const alternative = String.raw`\s*(${single}|${hyphen}|${between})\s*`;
 const range = new RegExp(String.raw`^${alternative}(\|\|${alternative})*$`);
 
 type Json = Record<string, unknown>;
@@ -78,7 +83,7 @@ function checkManifest(label: string, manifest: Json, entry: Json): string[] {
       }
       if (!ok) {
         found.push(
-          `${label}: \`${key}\` must name a version range, not ${JSON.stringify(spec)}; \`*\`, tags, paths, git and URL sources are refused`,
+          `${label}: \`${key}\` must name a bounded version range, not ${JSON.stringify(spec)}; \`*\`, tags, paths, git and URL sources are refused`,
         );
       }
     }

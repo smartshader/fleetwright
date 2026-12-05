@@ -34,6 +34,37 @@ const check = (
   return checkDependencies(root);
 };
 
+const refused = [
+  "*",
+  "",
+  "x",
+  "latest",
+  "^*",
+  ">=0",
+  ">=0.0.0-0",
+  ">1",
+  "<99999",
+  "<=2",
+  "1 || >=0",
+  ">=1 || <2",
+  "<2 >=1",
+  "workspace:>=0",
+  "npm:ai@<99999",
+  "1 || *",
+  "npm:ai",
+  "npm:ai@*",
+  "workspace:../ui",
+  "catalog:",
+  "file:../ai",
+  "link:../ai",
+  "git+https://example.com/ai.git",
+  "git@example.com:a/ai.git",
+  "https://example.com/ai.tgz",
+  "github:a/ai",
+  "a/ai#semver:^1",
+  1,
+];
+
 describe("the dependency check", () => {
   it("passes listed packages at version ranges, from the registry or workspace", () => {
     expect(
@@ -77,29 +108,10 @@ describe("the dependency check", () => {
     ]);
   });
 
-  it.each([
-    "*",
-    "",
-    "x",
-    "latest",
-    "^*",
-    "1 || *",
-    "npm:ai",
-    "npm:ai@*",
-    "workspace:../ui",
-    "catalog:",
-    "file:../ai",
-    "link:../ai",
-    "git+https://example.com/ai.git",
-    "git@example.com:a/ai.git",
-    "https://example.com/ai.tgz",
-    "github:a/ai",
-    "a/ai#semver:^1",
-    1,
-  ])("refuses the version %j", (spec) => {
+  it.each(refused)("refuses the version %j", (spec) => {
     const found = check({ dependencies: { ai: spec } });
     expect(found).toHaveLength(1);
-    expect(found[0]).toContain("must name a version range");
+    expect(found[0]).toContain("must name a bounded version range");
   });
 
   it("fails a manifest with no entry, wherever it is", () => {
@@ -114,6 +126,13 @@ describe("the dependency check", () => {
     ]);
   });
 });
+
+it.each(["1.2.3", "=1.2.3", "~1.2", "1.x", ">1 <=2 || ^3.0.0"])(
+  "passes the bounded version %j",
+  (spec) => {
+    expect(check({ dependencies: { ai: spec } })).toEqual([]);
+  },
+);
 
 it("passes this repository", () => {
   expect(checkDependencies(path.resolve(import.meta.dirname, "../.."))).toEqual(
