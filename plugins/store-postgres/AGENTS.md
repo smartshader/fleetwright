@@ -8,7 +8,7 @@ the [architecture blueprint](../../docs/architecture/README.md) apply first.
 - Exposes one public function, `register(registry, config)`.
 - Maps its library errors to `PortError` at its edge.
 - Passes the conformance suite for its extension point.
-- The only crate that may contain SQL or depend on the database library.
+- The only package that may contain SQL or depend on the database library.
 - See [04-plugins.md](../../docs/architecture/04-plugins.md).
 
 ## Local conventions
