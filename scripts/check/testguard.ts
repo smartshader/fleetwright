@@ -2,7 +2,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { readChange } from "./change.ts";
+import { parseObject } from "./deps.ts";
 import { git } from "./git.ts";
+import { code } from "./suppressions.ts";
 import { scanTests, type Scan } from "./testscan.ts";
 
 interface Versions {
@@ -18,6 +20,25 @@ const runners = [
   /^(?:web|packages\/(?:api-client|ui))\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/,
 ];
 const isRun = (file: string): boolean => runners.some((at) => at.test(file));
+
+// Under those defaults a package runs its tests only while its script says so,
+// with nothing added that could leave some out.
+const testScript = /^vitest run(?: --passWithNoTests)?$/;
+
+function isRunNow(root: string, file: string): boolean {
+  if (!isRun(file)) return false;
+  const [directory] = /^(?:web|packages\/[^/]+)\//.exec(file) ?? [];
+  if (directory === undefined) return true;
+  const manifest = path.join(root, directory, "package.json");
+  if (!existsSync(manifest)) return false;
+  const { scripts } = parseObject(manifest, readFileSync(manifest, "utf8"));
+  return (
+    typeof scripts === "object" &&
+    scripts !== null &&
+    "test" in scripts &&
+    testScript.test(String(scripts.test))
+  );
+}
 
 type Pool = Map<string, number>;
 
@@ -62,11 +83,12 @@ function newSkips(files: readonly Versions[]): string[] {
 // Matching by title across the whole change lets a test move between files,
 // but an unrelated new test cannot stand in for a removed one. A test that a
 // runner runs can only move to where one still does.
-function removedTests(files: readonly Versions[]): string[] {
+function removedTests(root: string, files: readonly Versions[]): string[] {
   const run: Pool = new Map();
   const other: Pool = new Map();
   for (const { file, after } of files)
-    for (const test of after.tests) put(isRun(file) ? run : other, test);
+    for (const test of after.tests)
+      put(isRunNow(root, file) ? run : other, test);
   // Tests that run claim first, as only they are limited in what can cover them.
   return [...files]
     .sort((a, b) => Number(isRun(b.file)) - Number(isRun(a.file)))
@@ -88,7 +110,7 @@ export function checkTests(root: string): string[] {
     return { tests: [], titles: [], skips: [] };
   };
   const versions = files
-    .filter(({ path: file }) => /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file))
+    .filter(({ path: file }) => code.test(file))
     .map(({ path: file, isNew }) => {
       const now = path.join(root, file);
       const old = isNew ? "" : git(root, ["show", `${base}:${file}`]);
@@ -99,5 +121,5 @@ export function checkTests(root: string): string[] {
         after: read(file, text, "now"),
       };
     });
-  return [...unread, ...newSkips(versions), ...removedTests(versions)];
+  return [...unread, ...newSkips(versions), ...removedTests(root, versions)];
 }

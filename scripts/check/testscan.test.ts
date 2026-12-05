@@ -45,6 +45,37 @@ describe("skip forms", () => {
   ])("reads %j", (text) => {
     expect(skips(text)).toHaveLength(1);
   });
+});
+
+describe("less direct skip forms", () => {
+  it.each([
+    "test.fixme('x', f)",
+    "const { only } = it;",
+    "globalThis.it.skip('x', f)",
+    "import { it as spec } from 'vitest'; spec.skip('x', f)",
+    "import * as v from 'vitest'; v.test.only('x', f)",
+    "const mine = test.extend({}); mine.skip('x', f)",
+    "it('x', { skip: true }, f)",
+    "describe('x', { only: true }, f)",
+    "it('x', f, { todo: true })",
+    "it('x', { fails: true }, f)",
+    'it("x", { "sk\\u0069p": true }, f)',
+    "const { sk\\u0069p } = it;",
+    "it('x', ({ sk\\u0069p: s }) => s())",
+    "it('x', { ...shared }, f)",
+    "it('x', shared, async () => {})",
+    "it('x', shared, f)",
+    "it('x', f, shared)",
+    "it('x', async () => {}, shared)",
+    "it('x', (ctx) => { ctx.skip(); })",
+    "it('x', (ctx) => { ctx['skip'](); })",
+    "it('x', (ctx) => { const { skip: s } = ctx; s(); })",
+    "it('x', ({ skip }) => { skip('why'); })",
+    "it.for(rows)('x', (row, context) => context.skip())",
+    "beforeEach((ctx) => { ctx.skip(); })",
+  ])("reads %j", (text) => {
+    expect(skips(text)).toHaveLength(1);
+  });
 
   it.each([
     "process.exit(1);",
@@ -56,6 +87,11 @@ describe("skip forms", () => {
     "/* describe.only('x', f) */",
     "const pattern = /it.skip(foo)/;",
     "function xit(value) {}",
+    "it('x', { timeout: 5, skip: false }, f)",
+    "it.each(rows)('x', (row) => row.skip)",
+    "it('x', () => list.skip(1))",
+    "it('x', f, 30_000)",
+    "it('x', async () => {}, 60 * 1000)",
   ])("passes %j", (text) => {
     expect(skips(text)).toEqual([]);
   });
@@ -63,6 +99,13 @@ describe("skip forms", () => {
   it("counts a mere mention only in a test file", () => {
     expect(skips("const a = test.todo;", "a.ts")).toEqual([]);
     expect(skips("const a = test.todo;")).toEqual(["test.todo"]);
+  });
+});
+
+describe("names from elsewhere", () => {
+  it("counts a mention of an imported test function in any file", () => {
+    const text = "import { it } from 'vitest'; export const a = it.skip;";
+    expect(skips(text, "a.ts")).toEqual(["it.skip"]);
   });
 });
 
@@ -146,7 +189,17 @@ describe("tests", () => {
     expect(tests("if (test(input)) {}\nit('x', f);", "a.ts")).toEqual(["'x'"]);
   });
 
+  it("reads the scripts of a Svelte file and not its markup", () => {
+    const text =
+      "<script lang=\"ts\">\n  it.only('x', f);\n</script>\n<p>it.skip('y', f)</p><!-- test.todo('z') -->";
+    expect(skips(text, "a.svelte")).toEqual(["it.only 'x'"]);
+  });
+
   it("reads nothing from a broken file", () => {
     expect(scanTests("a.ts", "it(")).toBeUndefined();
+  });
+
+  it("reads nothing from a broken Svelte file", () => {
+    expect(scanTests("a.svelte", "<script>\n  it(\n</script>")).toBeUndefined();
   });
 });
