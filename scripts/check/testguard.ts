@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { readChange } from "./change.ts";
 import { git } from "./git.ts";
+import { code } from "./suppressions.ts";
 import { scanTests, type Scan } from "./testscan.ts";
 
 interface Versions {
@@ -88,7 +89,7 @@ export function checkTests(root: string): string[] {
     return { tests: [], titles: [], skips: [] };
   };
   const versions = files
-    .filter(({ path: file }) => /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file))
+    .filter(({ path: file }) => code.test(file))
     .map(({ path: file, isNew }) => {
       const now = path.join(root, file);
       const old = isNew ? "" : git(root, ["show", `${base}:${file}`]);

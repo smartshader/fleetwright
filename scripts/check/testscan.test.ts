@@ -182,7 +182,17 @@ describe("tests", () => {
     expect(tests("if (test(input)) {}\nit('x', f);", "a.ts")).toEqual(["'x'"]);
   });
 
+  it("reads the scripts of a Svelte file and not its markup", () => {
+    const text =
+      "<script lang=\"ts\">\n  it.only('x', f);\n</script>\n<p>it.skip('y', f)</p><!-- test.todo('z') -->";
+    expect(skips(text, "a.svelte")).toEqual(["it.only 'x'"]);
+  });
+
   it("reads nothing from a broken file", () => {
     expect(scanTests("a.ts", "it(")).toBeUndefined();
+  });
+
+  it("reads nothing from a broken Svelte file", () => {
+    expect(scanTests("a.svelte", "<script>\n  it(\n</script>")).toBeUndefined();
   });
 });
