@@ -18,7 +18,7 @@ Only `plugins/store-postgres` contains SQL. Everything else reaches data through
 1. **`run_events` is append-only.** Rows are never updated or deleted by
    application code.
 2. **State changes go through the domain.** A use case loads a task, calls a
-   transition function, and saves the result. No query sets a state directly.
+   transition method, and saves the result. No query sets a state directly.
 3. **Claiming is atomic.** `claimNext` uses row locking so two schedulers never
    get the same task. This is why no separate queue is needed.
 4. **Plain Postgres only.** No feature specific to one hosting provider, so the

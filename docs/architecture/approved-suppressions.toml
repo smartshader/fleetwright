@@ -1,8 +1,8 @@
 # Approved lint suppressions.
 #
-# `cargo xtask diff` fails on any suppression not listed here. Each entry
-# names the file, the rule and the reason. Adding one needs the owner's
-# approval. See 08-enforcement.md and decision 0009.
+# The diff check fails on any suppression not listed here. Each entry names the
+# file, the rule and the reason. Adding one needs the owner's approval.
+# See 08-enforcement.md and decision 0013.
 #
 # [[suppression]]
 # file = "crates/example/src/lib.rs"

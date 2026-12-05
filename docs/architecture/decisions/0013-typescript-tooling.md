@@ -42,7 +42,10 @@ when its check is ported. Commented-out code and coverage stay review-only.
 - dependency-cruiser enforces layer direction, plugin isolation, package entry
   points and declared imports.
 - `core/` does no IO: no Node built-ins or IO libraries, and no clock or
-  randomness. Its source compiles with `lib: ["es2023"]` and `types: []`.
+  randomness. Its source compiles with `lib: ["es2023"]` and `types: []`. That
+  library still has `Date` and `Math.random`, so under `core/` ESLint's
+  `no-restricted-globals` bans `Date` and `crypto`, and
+  `no-restricted-properties` bans `Math.random`.
 - State lives in classes with `private readonly` fields, changed only by
   transition methods. A validating `restore()` rebuilds stored state. `#`
   fields are not used: Vitest equality ignores them.
