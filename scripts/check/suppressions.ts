@@ -8,8 +8,7 @@ import { comments, type Comment } from "./comments.ts";
 import { git } from "./git.ts";
 
 const approvedList = "docs/architecture/approved-suppressions.toml";
-/** The script and Svelte files the checks read. */
-export const code = /\.(?:[cm]?[jt]s|[jt]sx|svelte)$/i;
+const code = /\.(?:[cm]?[jt]s|[jt]sx|svelte)$/i;
 // Each tool reads a directive only where a comment starts, so one named further
 // on in prose is not one. TypeScript starts at any line of a block comment, after
 // slashes and asterisks, and takes some in any case.

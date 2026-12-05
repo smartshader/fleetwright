@@ -32,6 +32,8 @@ describe("skip forms", () => {
     "if (a) /`/.test(s); it.only('x', f)",
     "it . skip /* why */ <Ctx> ('x', f)",
     "it['skip']('x', f)",
+    "it[\"sk\\u0069p\"]('x', f)",
+    "it.sk\\u0069p('x', f)",
     "it[mode]('x', f)",
     "(ci ? it.skip : it)('x', f)",
     "describe.shuffle.skip('x', f)",
@@ -68,7 +70,7 @@ describe("skip identity", () => {
   it("writes a skip as its call, condition and title", () => {
     expect(skips("it.skip.each ([1]) ('x', f)")).toEqual(["it.skip.each 'x'"]);
     expect(skips("test.skipIf(\n  os === 'win',\n)('x', f)")).toEqual([
-      "test.skipIf(os==='win') 'x'",
+      "test.skipIf(os === 'win') 'x'",
     ]);
   });
 
@@ -85,7 +87,10 @@ describe("skip identity", () => {
     ["os === 'win 32'", "os === 'win32'"],
     ["os === `win\n32`", "os === `win32`"],
     ["/win 32/.test(os)", "/win32/.test(os)"],
-  ])("keeps what a literal holds: %j", (spaced, joined) => {
+    ["[,].length", "[].length"],
+    ["[a, ,]", "[a,]"],
+    ["a + ++b", "a++ + b"],
+  ])("keeps conditions apart: %j", (spaced, joined) => {
     expect(skips(`it.skipIf(${spaced})('x', f)`)).not.toEqual(
       skips(`it.skipIf(${joined})('x', f)`),
     );
@@ -133,17 +138,15 @@ describe("tests", () => {
     expect(skips(text)).toEqual(["it.skip 'a'"]);
   });
 
+  it("counts a test that is declared skipped", () => {
+    expect(tests("xit('x', f);\nxtest('y', f);")).toEqual(["'x'", "'y'"]);
+  });
+
   it("needs a literal title outside a test file", () => {
     expect(tests("if (test(input)) {}\nit('x', f);", "a.ts")).toEqual(["'x'"]);
   });
 
-  it("reads the scripts of a Svelte file and not its markup", () => {
-    const text =
-      "<script lang=\"ts\">\n  it.only('x', f);\n</script>\n<p>it.skip('y', f)</p><!-- test.todo('z') -->";
-    expect(skips(text, "a.svelte")).toEqual(["it.only 'x'"]);
-  });
-
-  it.each(["a.ts", "a.svelte"])("reads nothing from a broken %s", (file) => {
-    expect(scanTests(file, "<script>\n  it(\n</script>")).toBeUndefined();
+  it("reads nothing from a broken file", () => {
+    expect(scanTests("a.ts", "it(")).toBeUndefined();
   });
 });

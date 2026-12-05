@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { readChange } from "./change.ts";
 import { git } from "./git.ts";
-import { code } from "./suppressions.ts";
 import { scanTests, type Scan } from "./testscan.ts";
 
 interface Versions {
@@ -13,10 +12,10 @@ interface Versions {
 }
 
 // What the runners pick up: the root `vitest.config.ts`, and Vitest's defaults
-// in `web/` and `packages/`. A change to either belongs here too.
+// in `web/` and the packages that run it. A new one belongs here too.
 const runners = [
   /^(?:(?:core|plugins)\/[^/]+|server|scripts)\/(?:.*\/)?[^/]*\.test\.ts$/,
-  /^(?:web|packages\/[^/]+)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/,
+  /^(?:web|packages\/(?:api-client|ui))\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/,
 ];
 const isRun = (file: string): boolean => runners.some((at) => at.test(file));
 
@@ -46,8 +45,14 @@ function newSkips(files: readonly Versions[]): string[] {
       if (at < 0) added.push({ file, skip });
       else old.splice(at, 1);
     }
+    // How many tests of each title have left the file.
+    const stayed: Pool = new Map();
+    const gone: Pool = new Map();
+    for (const title of after.titles) put(stayed, title);
+    for (const title of before.titles)
+      if (!take(stayed, title)) put(gone, title);
     for (const { skip, test } of old)
-      if (!after.titles.has(test)) put(moved, skip);
+      if (!after.titles.includes(test) || take(gone, test)) put(moved, skip);
   }
   return added
     .filter(({ skip }) => !take(moved, skip))
@@ -80,10 +85,10 @@ export function checkTests(root: string): string[] {
     const scan = scanTests(file, text);
     if (scan) return scan;
     unread.push(`${file}: cannot be parsed ${when}, so it cannot be checked`);
-    return { tests: [], titles: new Set(), skips: [] };
+    return { tests: [], titles: [], skips: [] };
   };
   const versions = files
-    .filter(({ path: file }) => code.test(file))
+    .filter(({ path: file }) => /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file))
     .map(({ path: file, isNew }) => {
       const now = path.join(root, file);
       const old = isNew ? "" : git(root, ["show", `${base}:${file}`]);

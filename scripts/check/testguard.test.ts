@@ -58,10 +58,9 @@ describe("removed tests", () => {
   });
 
   const idle = "server/a.spec.ts server/a.test.js web/a.test.svelte";
-  const unrun = `${idle} a.test.ts core/a.test.ts core/app/conformance/a.ts ${c}`;
+  const unrun = `${idle} a.test.ts core/a.test.ts packages/x/a.test.ts core/app/conformance/a.ts ${c}`;
   it.each(unrun.split(" "))("never moves a test to %s", (to) => {
-    const text = to.endsWith(".svelte") ? `<script>${x}</script>` : x;
-    expect(check({ [a]: x }, { [a]: "", [to]: text })).toEqual([gone(a)]);
+    expect(check({ [a]: x }, { [a]: "", [to]: x })).toEqual([gone(a)]);
   });
 
   const ran = "core/app/src/a.test.ts plugins/p/a.test.ts web/a.spec.js";
@@ -112,6 +111,11 @@ describe("new skips", () => {
     const kept = "it('y', f);";
     const after = { [a]: kept, [b]: skip };
     expect(check({ [a]: skip + kept }, after)).toEqual([]);
+  });
+
+  it("lets a skipped test move away from another of its name", () => {
+    const other = "it('x', g);";
+    expect(check({ [a]: skip + other }, { [a]: other, [b]: skip })).toEqual([]);
   });
 
   it("does not let a skip taken off one test cover another of its name", () => {

@@ -1,6 +1,5 @@
-// The tests of a script or Svelte file, and every way it skips or focuses one,
+// The tests of a script file, and every way it skips or focuses one,
 // read from the syntax tree so that comments, strings and layout do not count.
-import { parse } from "svelte/compiler";
 import ts from "typescript";
 import { parseScript } from "./comments.ts";
 
@@ -16,8 +15,8 @@ export interface Skip {
 export interface Scan {
   /** The title of each test, as written. */
   tests: string[];
-  /** The titles of all test and suite calls. */
-  titles: Set<string>;
+  /** The title of each test and suite call. */
+  titles: string[];
   /** Each skip or focus, once per occurrence. */
   skips: Skip[];
 }
@@ -49,8 +48,8 @@ interface Chain {
   rest: ts.Node[];
 }
 
-// The tokens alone, so that reformatting changes nothing, with a space only
-// where two words would run together. A trailing comma is left out.
+// The tokens alone, so that reformatting changes nothing, kept apart so that no
+// two read as one. A trailing comma is left out, but not one that marks a hole.
 function canonical(node: ts.Node): string {
   const tokens: string[] = [];
   const visit = (part: ts.Node): void => {
@@ -60,11 +59,10 @@ function canonical(node: ts.Node): string {
     else if (part.getText() !== "") tokens.push(part.getText());
   };
   visit(node);
-  return tokens.reduce((out, token, at) => {
-    if (token === "," && /^[)\]}]?$/.test(tokens[at + 1] ?? "")) return out;
-    const words = /[\w$]$/.test(out) && /^[\w$]/.test(token);
-    return `${out}${words ? " " : ""}${token}`;
-  }, "");
+  const trails = (at: number): boolean =>
+    !["[", ","].includes(tokens[at - 1] ?? "") &&
+    /^[)\]}]$/.test(tokens[at + 1] ?? "");
+  return tokens.filter((t, at) => t !== "," || !trails(at)).join(" ");
 }
 
 function wrapped(node: ts.Node): ts.Expression | undefined {
@@ -82,12 +80,12 @@ function member(
 ): Chain | undefined {
   const chain = readChain(node.expression);
   if (!chain) return undefined;
-  const key = ts.isPropertyAccessExpression(node)
-    ? node.name
-    : node.argumentExpression;
-  if (ts.isPropertyAccessExpression(node) || ts.isStringLiteralLike(key)) {
-    chain.modifiers.push(key.getText().replace(/^["'`]|["'`]$/g, ""));
-    chain.written += `.${chain.modifiers.at(-1) ?? ""}`;
+  const dot = ts.isPropertyAccessExpression(node);
+  const key = dot ? node.name : node.argumentExpression;
+  // `text` has any escape decoded, as the name is when the code runs.
+  if (ts.isStringLiteralLike(key) || (dot && ts.isIdentifier(key))) {
+    chain.modifiers.push(key.text);
+    chain.written += `.${key.text}`;
   } else {
     // Which modifier this is cannot be told, so it is taken for a skip.
     chain.modifiers.push("[]");
@@ -143,32 +141,15 @@ function record(chain: Chain, file: string, scan: Scan): void {
   const skip = `${root}${chain.written} ${title}`.trim();
   if (skips) scan.skips.push({ skip, test: title });
   if (!titled || !chain.modifiers.every((m) => modifiers.includes(m))) return;
-  scan.titles.add(title);
+  scan.titles.push(title);
   // Outside a test file `test(value)` is as likely a helper as a test.
   const named = isTestFile(file) || /^["'`]/.test(title);
-  if ((root === "it" || root === "test") && named) scan.tests.push(title);
-}
-
-// Only the scripts of a Svelte file can hold a test.
-function scripts(file: string, text: string): string[] | undefined {
-  if (!file.toLowerCase().endsWith(".svelte")) return [text];
-  try {
-    const { module, instance } = parse(text, { modern: true });
-    return [module, instance].flatMap((script) => {
-      if (!script) return [];
-      const { content } = script;
-      if ("start" in content && "end" in content)
-        return [text.slice(Number(content.start), Number(content.end))];
-      throw new TypeError("a script with no position");
-    });
-  } catch {
-    return undefined;
-  }
+  if (/^x?(it|test)$/.test(root) && named) scan.tests.push(title);
 }
 
 /** The tests and skips in `text`; nothing at all if it cannot be parsed. */
 export function scanTests(file: string, text: string): Scan | undefined {
-  const scan: Scan = { tests: [], titles: new Set(), skips: [] };
+  const scan: Scan = { tests: [], titles: [], skips: [] };
   const visit = (node: ts.Node): void => {
     const chain = readChain(node);
     if (!chain) {
@@ -178,11 +159,8 @@ export function scanTests(file: string, text: string): Scan | undefined {
     record(chain, file, scan);
     chain.rest.forEach(visit);
   };
-  const parts = scripts(file, text);
-  for (const part of parts ?? []) {
-    const source = parseScript(file.replace(/\.svelte$/i, ".ts"), part);
-    if (source === undefined) return undefined;
-    visit(source);
-  }
-  return parts && scan;
+  const source = parseScript(file, text);
+  if (source === undefined) return undefined;
+  visit(source);
+  return scan;
 }
