@@ -1,4 +1,4 @@
-import { renameSync, rmSync } from "node:fs";
+import { chmodSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readChange, type FileChange } from "./change.ts";
@@ -35,6 +35,41 @@ describe("the change", () => {
       { path: 'web/src/a\tb "c".ts', isNew: true, lines: 1 },
       { path: "web/src/é.ts", isNew: false, lines: 3 },
     ]);
+  });
+
+  it("counts an untracked binary as it does once staged", () => {
+    repo.write("web/logo.bin", `\0${lines(sizeCap + 1)}`);
+    repo.write("web/empty", "");
+    const expected = [
+      { path: "web/empty", isNew: true, lines: 0 },
+      { path: "web/logo.bin", isNew: true, lines: 0 },
+    ];
+    expect(files()).toEqual(expected);
+    repo.git("add", "--all");
+    expect(files()).toEqual(expected);
+  });
+
+  it("counts an untracked link, even a broken one, as one line", () => {
+    symlinkSync("nowhere", path.join(repo.root, "web/link"));
+    expect(files()).toEqual([{ path: "web/link", isNew: true, lines: 1 }]);
+  });
+
+  it("counts an untracked repository as the one line staging it adds", () => {
+    const nested = path.join(repo.root, "server/nested");
+    repo.git("init", "--quiet", nested);
+    repo.write("server/nested/a.ts", lines(sizeCap + 1));
+    repo.git("-C", nested, "add", "--all");
+    repo.git("-C", nested, "commit", "--quiet", "-mchore: a");
+    const expected = [{ path: "server/nested", isNew: true, lines: 1 }];
+    expect(files()).toEqual(expected);
+    repo.git("add", "--all");
+    expect(files()).toEqual(expected);
+  });
+
+  it("fails on an untracked file git cannot read", () => {
+    repo.write("web/secret", "a\n");
+    chmodSync(path.join(repo.root, "web/secret"), 0);
+    expect(files).toThrow("web/secret");
   });
 
   it("reads a rename as a removal and a new file", () => {
