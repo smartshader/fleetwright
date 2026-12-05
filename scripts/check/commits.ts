@@ -9,6 +9,10 @@ const conventional = new RegExp(
 );
 // A bot account, or an email domain coding agents commit from.
 const agent = /\[bot\]|@(anthropic|openai)\.com>/i;
+// The disclosure, `Agent name (model-id)` with an optional email: the model id
+// is hyphenated and holds a version number, as in `claude-opus-5-5`.
+const disclosure =
+  /^[^<>()]*[A-Za-z][^<>()]*\s\((?=[^()]*\d)[a-z][a-z0-9]*-[a-z0-9.-]+\)(\s*<[^<>]*>)?$/;
 const format =
   "--format=%H%x00%an <%ae>%x00%cn <%ce>%x00%s%x00%(trailers:only,unfold)";
 
@@ -20,7 +24,9 @@ function problems(
   const has = (key: string, value: RegExp): boolean =>
     trailers.split("\n").some((line) => {
       const [name = "", ...rest] = line.split(":");
-      return name.trim().toLowerCase() === key && value.test(rest.join(":"));
+      return (
+        name.trim().toLowerCase() === key && value.test(rest.join(":").trim())
+      );
     });
   const found: string[] = [];
   if (!conventional.test(subject)) {
@@ -31,9 +37,9 @@ function problems(
   if (!has("signed-off-by", /\S/)) {
     found.push("no `Signed-off-by` trailer; commit with `git commit -s`");
   }
-  if (people.some((p) => agent.test(p)) && !has("co-authored-by", agent)) {
+  if (people.some((p) => agent.test(p)) && !has("co-authored-by", disclosure)) {
     found.push(
-      "written by an agent but no `Co-Authored-By` trailer names the agent and model",
+      "written by an agent but no `Co-Authored-By` trailer names the agent and model, as in `Claude Code (claude-opus-5-5)`",
     );
   }
   return found;

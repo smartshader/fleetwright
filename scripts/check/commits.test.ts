@@ -88,6 +88,37 @@ describe("the commit check", () => {
   });
 });
 
+describe("an agent's disclosure trailer", () => {
+  const found = (trailer: string): string[] => {
+    repo.commit(`fix: a\n\nCo-Authored-By: ${trailer}\n${signed}`, bot);
+    return checkCommits(repo.root);
+  };
+
+  it.each([
+    "Claude Code (claude-opus-5-5)",
+    "Claude Code (claude-sonnet-5-5) <noreply@anthropic.com>",
+    "Codex (gpt-5.1-codex) <noreply@openai.com>",
+  ])("may read %j", (trailer) => {
+    expect(found(trailer)).toEqual([]);
+  });
+
+  it.each([
+    "x <a@anthropic.com>",
+    "Claude <noreply@anthropic.com>",
+    "Claude Fable 5.2 <noreply@anthropic.com>",
+    "Claude Code <5+claude[bot]@users.noreply.github.com>",
+    "helper[bot] <1+helper[bot]@users.noreply.github.com>",
+    "Claude Code (opus) <noreply@anthropic.com>",
+    "Test (v2) <test@example.com>",
+    "(claude-opus-5-5) <noreply@anthropic.com>",
+    "claude-opus-5-5 <noreply@anthropic.com>",
+  ])("must name the agent and model, unlike %j", (trailer) => {
+    expect(found(trailer)).toEqual([
+      expect.stringContaining("written by an agent"),
+    ]);
+  });
+});
+
 describe("the commit check against main", () => {
   it("checks the branch's commits, not the merge, on a pull request merge commit", () => {
     repo.commit("unsigned work");
