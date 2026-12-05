@@ -11,13 +11,22 @@ export interface Comment {
   block: boolean;
 }
 
-function scriptComments(file: string, text: string): Comment[] | undefined {
+/** The syntax tree of a script; none if it has a syntax error. */
+export function parseScript(
+  file: string,
+  text: string,
+): ts.SourceFile | undefined {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   // The compiler keeps syntax errors in a field its types leave out. Without
   // them, or with any, where the comments are is not certain.
   const errors: unknown =
     "parseDiagnostics" in source ? source.parseDiagnostics : undefined;
-  if (!Array.isArray(errors) || errors.length > 0) return undefined;
+  return Array.isArray(errors) && errors.length === 0 ? source : undefined;
+}
+
+function scriptComments(file: string, text: string): Comment[] | undefined {
+  const source = parseScript(file, text);
+  if (source === undefined) return undefined;
   const found = new Map<number, Comment>();
   const collect = (pos: number): void => {
     for (const range of [

@@ -17,6 +17,7 @@ const checks = new Map<string, Check>([
     "suppressions",
     async (root) => (await import("./suppressions.ts")).checkSuppressions(root),
   ],
+  ["tests", async (root) => (await import("./testguard.ts")).checkTests(root)],
 ]);
 const name = process.argv[2] ?? "";
 const check = checks.get(name);
