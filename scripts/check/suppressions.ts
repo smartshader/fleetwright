@@ -14,6 +14,35 @@ const typeDirectives = ["@ts-ignore", "@ts-expect-error", "@ts-nocheck"];
 // These can name the rules they switch off.
 const namedDirectives = ["eslint-disable", "svelte-ignore"];
 
+// Strings, punctuation and words, so that spacing makes no difference.
+const settingTokens =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[[\]{}:,]|[^\s[\]{}:,"']+|\S/g;
+const turnsOff = /^\[?(["']?)(?:off|0)\1(?:[,\]]|$)/;
+
+// `/* eslint some-rule: off */` sets rules from inside a file. Each rule it
+// turns off is `eslint some-rule`. Any other setting keeps its value in the
+// name, so approving one value does not approve another.
+function inlineSettings(text: string): string[] {
+  const [directive = ""] = text.trim().split(/\s-{2,}\s/);
+  if (!/^eslint(?:\s|$)/.test(directive)) return [];
+  const parts = directive.slice("eslint".length).match(settingTokens) ?? [];
+  const starts: number[] = [];
+  let depth = 0;
+  parts.forEach((part, at) => {
+    if (part === "[" || part === "{") depth += 1;
+    if (part === "]" || part === "}") depth -= 1;
+    if (depth === 0 && parts[at + 1] === ":") starts.push(at);
+  });
+  // Not written as `rule: value`: report it as it stands.
+  if (starts[0] !== 0) return [directive.replace(/\s+/g, " ")];
+  return starts.map((start, index) => {
+    const name = (parts[start] ?? "").replace(/^(["'])(.*)\1$/, "$2");
+    const value = parts.slice(start + 2, starts[index + 1]).join("");
+    const setting = turnsOff.test(value) ? "" : `:${value.replace(/,$/, "")}`;
+    return `eslint ${name}${setting}`;
+  });
+}
+
 function commentRules({ text, block }: Comment): string[] {
   const lower = text.toLowerCase();
   const rules = typeDirectives.filter((name) => lower.includes(name));
@@ -26,11 +55,7 @@ function commentRules({ text, block }: Comment): string[] {
     const names = list.split(/[\s,]+/).filter((name) => name !== "");
     rules.push(...(names.length > 0 ? names : [directive]));
   }
-  // `/* eslint some-rule: off */` configures rules from inside a file.
-  if (block && /^\s*eslint\s/.test(text)) {
-    const [setting = ""] = text.split("--");
-    rules.push(setting.trim().replace(/\s+/g, " "));
-  }
+  if (block) rules.push(...inlineSettings(text));
   return rules;
 }
 

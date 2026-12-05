@@ -32,7 +32,22 @@ describe("suppression forms", () => {
       "/* eslint-disable\n  no-console,\n  no-alert\n*/",
       ["no-console", "no-alert"],
     ],
-    ["/* eslint no-console: off -- why */", ["eslint no-console: off"]],
+    ["/* eslint no-console: off -- why */", ["eslint no-console"]],
+    ["/*eslint no-console:0*/", ["eslint no-console"]],
+    [`/* eslint "no-console" : [ "off" ] */`, ["eslint no-console"]],
+    [
+      "/* eslint no-alert: 0, @typescript-eslint/no-shadow: off */",
+      ["eslint no-alert", "eslint @typescript-eslint/no-shadow"],
+    ],
+    [
+      "/* eslint max-lines: [error, 500] complexity: 2 */",
+      ["eslint max-lines:[error,500]", "eslint complexity:2"],
+    ],
+    [
+      `/* eslint quotes: [error, "a--b"], no-alert: off */`,
+      [`eslint quotes:[error,"a--b"]`, "eslint no-alert"],
+    ],
+    ["/* eslint {no-alert: off} */", ["eslint {no-alert: off}"]],
     [`// ${start}\nconst a = 1;\n/* ${end} */`, [start, end]],
     [`const s = "${start}";`, [start]],
   ])("reads %j", (text, rules) => {
@@ -143,6 +158,21 @@ describe("the check", () => {
     repo.write("server/a.ts", line + line);
     expect(checkSuppressions(repo.root)).toEqual([
       found("server/a.ts", "no-console"),
+    ]);
+  });
+
+  it("keeps inline settings apart from disables, whatever their spacing", () => {
+    repo.write(approvedList, entry("server/a.ts", "no-console"));
+    repo.write("server/a.ts", "/* eslint no-console: off */\n");
+    expect(checkSuppressions(repo.root)).toEqual([
+      found("server/a.ts", "eslint no-console"),
+    ]);
+    repo.write(approvedList, entry("server/a.ts", "eslint no-console"));
+    repo.write("server/a.ts", "/*eslint no-console:0*/\n");
+    expect(checkSuppressions(repo.root)).toEqual([]);
+    repo.write("server/a.ts", "/* eslint no-console: [warn] */\n");
+    expect(checkSuppressions(repo.root)).toEqual([
+      found("server/a.ts", "eslint no-console:[warn]"),
     ]);
   });
 
