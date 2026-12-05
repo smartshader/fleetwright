@@ -8,13 +8,7 @@ import type {
 } from "@fleetwright/domain";
 import { PortError } from "../error.ts";
 import type { DeliveryId, StorePort, TaskFilter } from "../store.ts";
-
-/** Runs `operation` at once, so atomically, and rejects with what it throws. */
-export function settle<T>(operation: () => T): Promise<T> {
-  return new Promise((resolve) => {
-    resolve(operation());
-  });
-}
+import { settle } from "./settle.ts";
 
 /** An in-memory store, empty when made, for tests. */
 export class InMemoryStore implements StorePort {
