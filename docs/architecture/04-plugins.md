@@ -36,7 +36,7 @@ Configuration says which plugin is active for each extension point:
 ```
 
 Adding a plugin is: a new package, one line in the server's list, one entry in
-[dependencies.toml](dependencies.toml). Removing one is the reverse.
+[dependencies.json](dependencies.json). Removing one is the reverse.
 
 ## Conformance suites
 

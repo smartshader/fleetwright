@@ -24,7 +24,7 @@ of #42). See [decision 0012](decisions/0012-typescript-only.md).
 | [07-trace-events.md](07-trace-events.md) | The event schema for everything an agent does |
 | [08-enforcement.md](08-enforcement.md) | Every rule and the check that enforces it |
 | [09-process.md](09-process.md) | How work flows: automatic starts, issue types, model routing, review, merging, decision records |
-| [dependencies.toml](dependencies.toml) | The dependency allowlist that CI checks |
+| [dependencies.json](dependencies.json) | The dependency allowlist that CI checks |
 | [approved-suppressions.toml](approved-suppressions.toml) | Lint suppressions the owner has approved |
 | [decisions/](decisions/) | Decision records |
 

@@ -51,7 +51,7 @@ and is listed so nobody assumes a check exists.
 | The owner merges pull requests that touch a protected path, whose issue is labelled `review: careful`, that come from anyone other than the owner or the owner's agents, or whose description says the owner merges them | Bot instructions; see [decision 0011](decisions/0011-orca-bots-and-merge-gate.md) | Review |
 | One task, one pull request, one component | Diff check. `core/app` may change alongside the one component that needs a new use case; docs and tests may sit alongside | Automated |
 | Diff size cap | Diff check: 600 changed lines, lock files and generated files excluded | Automated |
-| New dependency needs approval | Dependency check; `dependencies.toml` is a protected path | Automated |
+| New dependency needs approval | Dependency check; `dependencies.json` is a protected path | Automated |
 | No `*` versions or git and URL sources | Dependency check | Automated |
 | Dependency licences and advisories | `pnpm audit`; `cargo-deny` too until the move removes the Rust | Automated |
 | Breaking API contract changes | Contract diff against `main`; a stale contract or client also fails | Automated |
@@ -62,7 +62,7 @@ and is listed so nobody assumes a check exists.
 ## Protected paths
 
 `.github/`, `docs/architecture/`, `infra/`, `justfile`, lint, format, type check
-and dependency-cruiser configuration, `dependencies.toml`,
+and dependency-cruiser configuration, `dependencies.json`,
 `approved-suppressions.toml`, `AGENTS.md` files, database migrations,
 `README.md`, `CONTRIBUTING.md`, `LICENSE`.
 
