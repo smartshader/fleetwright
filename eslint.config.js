@@ -146,7 +146,12 @@ export default ts.config(
   },
   {
     files: ["{core,server,plugins,scripts,packages}/**/*.ts"],
-    ignores: [...tests, "**/*.d.ts", "**/*.config.ts"],
+    ignores: [
+      ...tests,
+      "**/*.d.ts",
+      "**/*.config.ts",
+      "packages/api-client/src/generated/**",
+    ],
     plugins: { jsdoc },
     rules: {
       "jsdoc/require-jsdoc": [
@@ -193,7 +198,7 @@ export default ts.config(
         "error",
         {
           selector:
-            ":matches(NewExpression, CallExpression)[callee.name='Error']",
+            ":matches(NewExpression, CallExpression)[callee.name=/^(Aggregate|Eval|Range|Reference|Syntax|Type|URI)?Error$/]",
           message: "Throw a typed error. See docs/architecture/06-errors.md.",
         },
       ],
