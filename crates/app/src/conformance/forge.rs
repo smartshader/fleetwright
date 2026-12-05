@@ -1,5 +1,5 @@
-//! The conformance suites for [`ForgePort`]: webhooks and issue reads. A
-//! plugin supplies the forge side of each from its tests.
+//! The conformance suites for [`ForgePort`]: webhooks, issue reads and writes.
+//! A plugin supplies the forge side of each from its tests.
 
 use async_trait::async_trait;
 use domain::{DomainError, IssueNumber, Repository};
@@ -7,7 +7,8 @@ use domain::{DomainError, IssueNumber, Repository};
 use super::assert_fails;
 use crate::error::{AppError, PortError};
 use crate::forge::{
-    AuthorRole, ForgeEvent, ForgePort, Header, IssueDetails, IssueRef, PullRequestRef,
+    AuthorRole, ForgeEvent, ForgePort, Header, IssueDetails, IssueRef, NewPullRequest,
+    PullRequestNumber, PullRequestRef, Status,
 };
 
 /// How a test delivery is signed.
@@ -44,7 +45,7 @@ pub struct IssueSeed {
     pub closed: bool,
 }
 
-/// Sets up a throwaway repository on the forge.
+/// Sets up and inspects a throwaway repository on the forge.
 #[async_trait]
 pub trait ForgeWorld: Send + Sync {
     /// The repository. It starts with no issues.
@@ -53,6 +54,17 @@ pub trait ForgeWorld: Send + Sync {
     fn active_milestone(&self) -> String;
     /// Creates an issue with the given title and body text.
     async fn create_issue(&self, text: &str, seed: &IssueSeed) -> Result<IssueRef, PortError>;
+    /// Pushes a new branch that a pull request can be opened from.
+    async fn push_branch(&self, branch: &str) -> Result<(), PortError>;
+    /// The issue a pull request is linked to.
+    async fn linked_issue(&self, pull_request: &PullRequestRef) -> Result<IssueRef, PortError>;
+    /// The title and body of a pull request.
+    async fn pull_request_text(
+        &self,
+        pull_request: &PullRequestRef,
+    ) -> Result<(String, String), PortError>;
+    /// The text of the comments on an issue, oldest first.
+    async fn comments(&self, issue: &IssueRef) -> Result<Vec<String>, PortError>;
 }
 
 /// Checks `verify_delivery`.
@@ -101,7 +113,7 @@ fn events() -> Result<[ForgeEvent; 7], DomainError> {
     };
     let pull_request = PullRequestRef {
         repo,
-        number: 5,
+        number: PullRequestNumber::new(5)?,
         branch: "task".to_owned(),
     };
     let closed = |merged| ForgeEvent::PullRequestClosed {
@@ -145,10 +157,7 @@ pub async fn forge_issue_suite(
 ) -> Result<(), AppError> {
     let repo = world.repository();
     assert_eq!(forge.eligible_issues(&repo).await?, [], "no issues yet");
-    let missing = IssueRef {
-        repo: repo.clone(),
-        number: IssueNumber::new(999_999)?,
-    };
+    let missing = missing_issue(repo.clone())?;
     assert_fails(forge.fetch_issue(&missing).await, PortError::NotFound);
 
     let eligible = IssueSeed {
@@ -172,6 +181,11 @@ pub async fn forge_issue_suite(
     Ok(())
 }
 
+fn missing_issue(repo: Repository) -> Result<IssueRef, DomainError> {
+    let number = IssueNumber::new(999_999)?;
+    Ok(IssueRef { repo, number })
+}
+
 /// Creates issues that each miss one condition. Returns two of their numbers.
 async fn ineligible_issues(
     forge: &dyn ForgePort,
@@ -189,6 +203,7 @@ async fn ineligible_issues(
         let issue = world.create_issue("not eligible", seed).await?;
         let found = forge.fetch_issue(&issue).await?;
         assert_eq!(found.author_role, seed.author_role);
+        assert_eq!(found.closed, seed.closed);
         numbers.push(issue.number);
     }
     numbers.truncate(2);
@@ -200,7 +215,101 @@ fn assert_reads_back(mut found: IssueDetails, seed: &IssueSeed) {
     assert!(found.body.contains("eligible"), "body: {}", found.body);
     found.labels.sort();
     assert_eq!(found.labels, seed.labels);
+    assert_eq!(found.closed, seed.closed);
     assert_eq!(found.milestone, seed.milestone);
     assert_eq!(found.author_role, seed.author_role);
     assert_eq!(found.depends_on, seed.depends_on);
+}
+
+/// Checks `open_pull_request` and `post_status`.
+///
+/// # Errors
+///
+/// [`AppError`] if the forge fails where it should succeed.
+///
+/// # Panics
+///
+/// If the forge behaves differently from what [`ForgePort`] describes.
+pub async fn forge_write_suite(
+    forge: &dyn ForgePort,
+    world: &dyn ForgeWorld,
+) -> Result<(), AppError> {
+    // In no milestone, so that it never shows up as eligible.
+    let seed = IssueSeed {
+        labels: Vec::new(),
+        milestone: None,
+        author_role: AuthorRole::Maintainer,
+        depends_on: Vec::new(),
+        closed: false,
+    };
+    let issue = world.create_issue("to be worked on", &seed).await?;
+    let pull_request = opens_pull_requests(forge, world, &issue).await?;
+    posts_statuses(forge, world, &issue, pull_request).await
+}
+
+async fn opens_pull_requests(
+    forge: &dyn ForgePort,
+    world: &dyn ForgeWorld,
+    issue: &IssueRef,
+) -> Result<PullRequestRef, AppError> {
+    let new = NewPullRequest {
+        issue: issue.clone(),
+        branch: "fleetwright/conformance".to_owned(),
+        title: "title".to_owned(),
+        body: "body".to_owned(),
+    };
+    let result = forge.open_pull_request(&new).await;
+    assert_fails(result, PortError::NotFound);
+    world.push_branch(&new.branch).await?;
+    let pull_request = forge.open_pull_request(&new).await?;
+    assert_eq!(pull_request.repo, issue.repo);
+    assert_eq!(pull_request.branch, new.branch);
+    assert_eq!(world.linked_issue(&pull_request).await?, *issue);
+    let (title, body) = world.pull_request_text(&pull_request).await?;
+    assert_eq!(title, new.title, "the title reaches the forge");
+    // A forge may add to the body, for example to link the issue.
+    assert!(
+        body.contains(&new.body),
+        "the body reaches the forge: {body}"
+    );
+    assert_fails(forge.open_pull_request(&new).await, PortError::Conflict);
+
+    let orphan = NewPullRequest {
+        issue: missing_issue(world.repository())?,
+        branch: "fleetwright/orphan".to_owned(),
+        ..new
+    };
+    world.push_branch(&orphan.branch).await?;
+    let result = forge.open_pull_request(&orphan).await;
+    assert_fails(result, PortError::NotFound);
+    Ok(pull_request)
+}
+
+async fn posts_statuses(
+    forge: &dyn ForgePort,
+    world: &dyn ForgeWorld,
+    issue: &IssueRef,
+    pull_request: PullRequestRef,
+) -> Result<(), AppError> {
+    let missing = missing_issue(world.repository())?;
+    let result = forge.post_status(&missing, &Status::Started).await;
+    assert_fails(result, PortError::NotFound);
+
+    let reference = format!("#{}", pull_request.number.get());
+    let reason = "the build broke";
+    let statuses = [
+        Status::Started,
+        Status::PullRequestOpened { pull_request },
+        Status::Failed {
+            reason: reason.to_owned(),
+        },
+    ];
+    for status in &statuses {
+        forge.post_status(issue, status).await?;
+    }
+    let comments = world.comments(issue).await?;
+    assert_eq!(comments.len(), statuses.len(), "one comment per status");
+    assert!(comments[1].contains(&reference), "names the pull request");
+    assert!(comments[2].contains(reason), "gives the reason");
+    Ok(())
 }

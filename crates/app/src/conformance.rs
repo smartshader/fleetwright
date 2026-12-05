@@ -15,6 +15,7 @@ mod store;
 
 pub use forge::{
     ForgeSender, ForgeWorld, IssueSeed, Signing, forge_inbound_suite, forge_issue_suite,
+    forge_write_suite,
 };
 pub use memory_forge::InMemoryForge;
 pub use memory_store::InMemoryStore;
