@@ -98,6 +98,10 @@ describe("an agent's disclosure trailer", () => {
     "Claude Code (claude-opus-5-5)",
     "Claude Code (claude-sonnet-5-5) <noreply@anthropic.com>",
     "Codex (gpt-5.1-codex) <noreply@openai.com>",
+    "Claude Opus 5.5 <noreply@anthropic.com>",
+    "Claude Fable 5.2 <noreply@anthropic.com>",
+    "Claude Sonnet 5",
+    "Claude Opus 4.6 (1M context) <noreply@anthropic.com>",
   ])("may read %j", (trailer) => {
     expect(found(trailer)).toEqual([]);
   });
@@ -105,13 +109,14 @@ describe("an agent's disclosure trailer", () => {
   it.each([
     "x <a@anthropic.com>",
     "Claude <noreply@anthropic.com>",
-    "Claude Fable 5.2 <noreply@anthropic.com>",
     "Claude Code <5+claude[bot]@users.noreply.github.com>",
     "helper[bot] <1+helper[bot]@users.noreply.github.com>",
     "Claude Code (opus) <noreply@anthropic.com>",
     "Test (v2) <test@example.com>",
     "(claude-opus-5-5) <noreply@anthropic.com>",
     "claude-opus-5-5 <noreply@anthropic.com>",
+    "5.5 <noreply@anthropic.com>",
+    "claude 5 [bot] <noreply@anthropic.com>",
   ])("must name the agent and model, unlike %j", (trailer) => {
     expect(found(trailer)).toEqual([
       expect.stringContaining("written by an agent"),

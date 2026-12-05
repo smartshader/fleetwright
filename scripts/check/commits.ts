@@ -9,10 +9,14 @@ const conventional = new RegExp(
 );
 // A bot account, or an email domain coding agents commit from.
 const agent = /\[bot\]|@(anthropic|openai)\.com>/i;
-// The disclosure, `Agent name (model-id)` with an optional email: the model id
-// is hyphenated and holds a version number, as in `claude-opus-5-5`.
-const disclosure =
-  /^[^<>()]*[A-Za-z][^<>()]*\s\((?=[^()]*\d)[a-z][a-z0-9]*-[a-z0-9.-]+\)(\s*<[^<>]*>)?$/;
+// The disclosure names an agent and its model, with an optional email, either as
+// `Agent name (model-id)`, the id hyphenated with a digit, or as a display name
+// holding a version number, like `Claude Opus 5.5`. Brackets would be a bot name.
+const withId = String.raw`[^<>()]*[A-Za-z][^<>()]*\s\((?=[^()]*\d)[a-z][a-z0-9]*-[a-z0-9.-]+\)`;
+const versioned = String.raw`[A-Za-z][^<>\[\]]*\s\d+(\.\d+)*(\s[^<>\[\]]*)?`;
+const disclosure = new RegExp(
+  String.raw`^(${withId}|${versioned})(\s*<[^<>]*>)?$`,
+);
 const format =
   "--format=%H%x00%an <%ae>%x00%cn <%ce>%x00%s%x00%(trailers:only,unfold)";
 
@@ -39,7 +43,7 @@ function problems(
   }
   if (people.some((p) => agent.test(p)) && !has("co-authored-by", disclosure)) {
     found.push(
-      "written by an agent but no `Co-Authored-By` trailer names the agent and model, as in `Claude Code (claude-opus-5-5)`",
+      "written by an agent but no `Co-Authored-By` trailer names the agent and model, as in `Claude Code (claude-opus-5-5)` or `Claude Opus 5.5`",
     );
   }
   return found;
