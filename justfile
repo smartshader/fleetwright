@@ -8,7 +8,7 @@ default: check
 
 # Repository checks, suppressions, audit and duplication, then format, lint,
 # layers, type check and test.
-check: repo-checks suppressions audit duplication ts-fmt-check ts-lint ts-layers ts-typecheck ts-test
+check: repo-checks suppressions test-guard audit duplication ts-fmt-check ts-lint ts-layers ts-typecheck ts-test
 
 # Rewrite files to the expected formatting.
 fmt: install
@@ -29,6 +29,10 @@ repo-checks:
 # No new lint suppression or duplication-ignore marker outside the approved list.
 suppressions: install
     node scripts/check/main.ts suppressions
+
+# No test removed, skipped or focused.
+test-guard: install
+    node scripts/check/main.ts tests
 
 # npm advisories.
 audit: install
