@@ -135,7 +135,12 @@ export class Run {
   ): Run {
     const from = this.state;
     if (!allowedFrom.includes(from)) {
-      throw new DomainError({ kind: "InvalidTransition", from, action });
+      throw new DomainError({
+        kind: "InvalidTransition",
+        subject: "run",
+        from,
+        action,
+      });
     }
     return new Run({ ...this.stored, state: to });
   }

@@ -4,4 +4,5 @@
 export * from "./error.ts";
 export * from "./limits.ts";
 export * from "./run.ts";
+export * from "./task.ts";
 export * from "./values.ts";

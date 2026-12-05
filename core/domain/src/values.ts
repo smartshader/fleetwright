@@ -26,14 +26,16 @@ const timestampSchema = z.int(millis).brand<"Timestamp">();
 /** A point in time, in milliseconds since the Unix epoch. */
 export type Timestamp = z.output<typeof timestampSchema>;
 
-const issueNumberSchema = z
+/** The schema of an issue number. */
+export const issueNumberSchema = z
   .int(positive)
   .positive(positive)
   .brand<"IssueNumber">();
 /** An issue number on the forge. Never zero. */
 export type IssueNumber = z.output<typeof issueNumberSchema>;
 
-const modelNameSchema = z
+/** The schema of a model name. */
+export const modelNameSchema = z
   .string(text)
   .regex(/\P{White_Space}/u, text)
   .brand<"ModelName">();
@@ -66,7 +68,8 @@ export function toModelName(input: unknown): ModelName {
 }
 
 const pathSegment = z.string(segment).regex(/^[^/\p{White_Space}]+$/u, segment);
-const repositorySchema = z
+/** The schema of a repository reference. */
+export const repositorySchema = z
   .object({ owner: pathSegment, name: pathSegment }, "must be an object")
   .readonly()
   .brand<"Repository">();

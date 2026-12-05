@@ -1,18 +1,35 @@
 import type { RunAction, RunState } from "./run.ts";
+import type { TaskAction, TaskState } from "./task.ts";
 
 /** A configured limit that can be reached. */
 export type LimitKind = "maxAttempts" | "maxReviewRounds";
 
-/** What a domain rule refused, told apart by `kind`. */
-export type DomainErrorDetail =
+/** A transition that a state machine does not allow, told apart by `subject`. */
+export type RefusedTransition = {
+  /** Marks a refused transition. */
+  readonly kind: "InvalidTransition";
+} & (
   | {
-      /** A transition that the state machine does not allow. */
-      readonly kind: "InvalidTransition";
+      /** A task refused it. */
+      readonly subject: "task";
+      /** The state the task was in. */
+      readonly from: TaskState;
+      /** The transition that was attempted. */
+      readonly action: TaskAction;
+    }
+  | {
+      /** A run refused it. */
+      readonly subject: "run";
       /** The state the run was in. */
       readonly from: RunState;
       /** The transition that was attempted. */
       readonly action: RunAction;
     }
+);
+
+/** What a domain rule refused, told apart by `kind`. */
+export type DomainErrorDetail =
+  | RefusedTransition
   | {
       /** A configured limit has been reached. */
       readonly kind: "LimitReached";
@@ -31,7 +48,7 @@ export type DomainErrorDetail =
 function describe(detail: DomainErrorDetail): string {
   switch (detail.kind) {
     case "InvalidTransition":
-      return `run cannot ${detail.action} while ${detail.from}`;
+      return `${detail.subject} cannot ${detail.action} while ${detail.from}`;
     case "LimitReached":
       return `limit reached: ${detail.limit}`;
     case "InvalidValue":

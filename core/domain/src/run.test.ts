@@ -50,7 +50,7 @@ describe("Run", () => {
         expect(() => run[method]()).toThrow(
           expect.objectContaining({
             message: `run cannot ${action} while ${from}`,
-            detail: { kind: "InvalidTransition", from, action },
+            detail: { kind: "InvalidTransition", subject: "run", from, action },
           }),
         );
       } else {
