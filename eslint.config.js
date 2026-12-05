@@ -42,13 +42,7 @@ const modelProviders = [
 
 export default ts.config(
   {
-    ignores: [
-      "**/node_modules/",
-      "**/.svelte-kit/",
-      "**/build/",
-      "**/dist/",
-      "target/",
-    ],
+    ignores: ["**/node_modules/", "**/.svelte-kit/", "**/build/", "**/dist/"],
   },
   {
     linterOptions: {

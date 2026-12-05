@@ -1,3 +1,0 @@
-# `cargo xtask <check>` runs the repository checks. See decision 0009.
-[alias]
-xtask = "run --locked --quiet --package xtask --"

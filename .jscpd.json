@@ -1,8 +1,7 @@
 {
-  "format": ["rust", "typescript", "tsx", "javascript", "jsx", "svelte"],
+  "format": ["typescript", "tsx", "javascript", "jsx", "svelte"],
   "ignore": [
     "**/node_modules/**",
-    "**/target/**",
     "**/.svelte-kit/**",
     "**/dist/**",
     "**/build/**"

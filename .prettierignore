@@ -1,11 +1,7 @@
-# Prettier covers the TypeScript stack only. Rust uses rustfmt.
 *.md
 .github/
 docs/
 infra/
-crates/
-plugins/
-target/
 node_modules/
 .svelte-kit/
 build/
