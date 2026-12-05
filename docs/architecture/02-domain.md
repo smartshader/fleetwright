@@ -1,6 +1,6 @@
 # Domain model
 
-Everything here lives in `crates/domain`. It is pure: no IO, no async runtime.
+Everything here lives in `core/domain`. It is pure: no IO and nothing async.
 
 ## Task
 
@@ -47,8 +47,8 @@ A task is created `Blocked` if any issue it depends on is still open, and
 | `AwaitingReview` | `Done` | The pull request is merged or closed |
 | `Requeued` | `Claimed` | The scheduler claims it again |
 
-Any other transition is an error. Transitions are functions that return the new
-state or a `DomainError`; callers cannot set a state directly.
+Any other transition is an error. Transitions are methods that return the new
+value or throw a `DomainError`; callers cannot set a state directly.
 
 ## Run
 
@@ -80,5 +80,6 @@ limits in the MVP.
 ## Rules
 
 - Every transition has a test.
-- State is changed only through the transition functions.
+- State is changed only through the transition methods.
+- Stored and received data is validated before it becomes a domain value.
 - Identifiers and timestamps are passed in. The domain never generates them.

@@ -12,7 +12,7 @@ pushed to `main` directly.
 | Design | A document or decision record under `docs/architecture/`. No product code. | `type: design` |
 | Implementation | Code that follows an approved design | `type: implementation` |
 
-**Design first.** If an implementation task turns out to need a new crate, port,
+**Design first.** If an implementation task turns out to need a new package, port,
 table, dependency or rule that this blueprint does not describe, the agent
 stops, says so on the issue, and a design issue is opened. Implementation does
 not invent architecture.
@@ -96,7 +96,7 @@ The owner is accountable for every merge, including the ones a bot makes.
 
 ## Pull requests
 
-- One task, one pull request, one component. `crates/app` may change
+- One task, one pull request, one component. `core/app` may change
   alongside the one component that needs a new use case.
 - **Only finished work closes an issue.** The agent ends its report with
   `Status: complete`, `Status: partial` or `Status: needs decision`. A complete
@@ -113,7 +113,7 @@ The owner is accountable for every merge, including the ones a bot makes.
 A decision record is a short file in [decisions/](decisions/), numbered in
 order, using the [template](decisions/0000-template.md). One is needed for:
 
-- a new crate, plugin, port or port operation
+- a new package, plugin, port or port operation
 - a new external dependency
 - a change to data ownership
 - a new language or tool in the build
