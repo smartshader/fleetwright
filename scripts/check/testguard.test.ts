@@ -65,8 +65,34 @@ describe("removed tests", () => {
 
   const ran = "core/app/src/a.test.ts plugins/p/a.test.ts web/a.spec.js";
   const run = `${ran} packages/ui/a.test.tsx`.split(" ");
+  const manifest = (test: string) => JSON.stringify({ scripts: { test } });
+  const runs = manifest("vitest run --passWithNoTests");
+  const ui = "packages/ui/package.json";
   it.each(run)("lets a test move to %s", (to) => {
-    expect(check({ [a]: x }, { [a]: "", [to]: x })).toEqual([]);
+    const before = { [a]: x, "web/package.json": runs, [ui]: runs };
+    expect(check(before, { [a]: "", [to]: x })).toEqual([]);
+  });
+
+  it.each([
+    "{}",
+    '{ "scripts": {} }',
+    manifest("echo skipped"),
+    manifest("vitest run --exclude '**'"),
+    manifest("vitest run || true"),
+  ])("never moves a test into a package that has %s", (text) => {
+    const after = { [a]: "", "packages/ui/a.test.ts": x };
+    expect(check({ [a]: x, [ui]: text }, after)).toEqual([gone(a)]);
+  });
+
+  it("never moves a test into a package that has no manifest", () => {
+    const after = { [a]: "", "packages/ui/a.test.ts": x };
+    expect(check({ [a]: x }, after)).toEqual([gone(a)]);
+  });
+
+  it("reports a test edited as its package stops running tests", () => {
+    const file = "packages/ui/a.test.ts";
+    const after = { [file]: `// edited\n${x}`, [ui]: "{}" };
+    expect(check({ [file]: x, [ui]: runs }, after)).toEqual([gone(file)]);
   });
 
   it("passes the removal of a helper named like a test function", () => {

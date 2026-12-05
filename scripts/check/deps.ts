@@ -29,7 +29,8 @@ function isObject(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseObject(file: string, text: string): Json {
+/** The JSON object in `text`, read from `file`; throws if it holds none. */
+export function parseObject(file: string, text: string): Json {
   let value: unknown;
   try {
     value = JSON.parse(text);
