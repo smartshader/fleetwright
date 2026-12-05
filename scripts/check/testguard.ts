@@ -4,7 +4,7 @@ import path from "node:path";
 import { readChange } from "./change.ts";
 import { git } from "./git.ts";
 import { code } from "./suppressions.ts";
-import { isTestFile, scanTests, type Scan } from "./testscan.ts";
+import { scanTests, type Scan } from "./testscan.ts";
 
 interface Versions {
   file: string;
@@ -12,9 +12,13 @@ interface Versions {
   after: Scan;
 }
 
-// Shared suites are not test files by name, but test files run them.
-const holdsTests = (file: string): boolean =>
-  isTestFile(file) || file.includes("/conformance/");
+// What the runners pick up: the root `vitest.config.ts`, and Vitest's defaults
+// in `web/` and `packages/`. A change to either belongs here too.
+const runners = [
+  /^(?:(?:core|plugins)\/[^/]+|server|scripts)\/(?:.*\/)?[^/]*\.test\.ts$/,
+  /^(?:web|packages\/[^/]+)\/.*\.(?:test|spec)\.[cm]?[jt]sx?$/,
+];
+const isRun = (file: string): boolean => runners.some((at) => at.test(file));
 
 type Pool = Map<string, number>;
 
@@ -42,9 +46,8 @@ function newSkips(files: readonly Versions[]): string[] {
       if (at < 0) added.push({ file, skip });
       else old.splice(at, 1);
     }
-    for (const { skip, test } of old) {
+    for (const { skip, test } of old)
       if (!after.titles.has(test)) put(moved, skip);
-    }
   }
   return added
     .filter(({ skip }) => !take(moved, skip))
@@ -52,20 +55,19 @@ function newSkips(files: readonly Versions[]): string[] {
 }
 
 // Matching by title across the whole change lets a test move between files,
-// but an unrelated new test cannot stand in for a removed one. A test in a
-// test file can only move to where the runner still finds it.
+// but an unrelated new test cannot stand in for a removed one. A test that a
+// runner runs can only move to where one still does.
 function removedTests(files: readonly Versions[]): string[] {
   const run: Pool = new Map();
   const other: Pool = new Map();
-  for (const { file, after } of files) {
-    for (const test of after.tests) put(holdsTests(file) ? run : other, test);
-  }
-  // Test files claim first, as only they are limited in what can cover them.
+  for (const { file, after } of files)
+    for (const test of after.tests) put(isRun(file) ? run : other, test);
+  // Tests that run claim first, as only they are limited in what can cover them.
   return [...files]
-    .sort((a, b) => Number(holdsTests(b.file)) - Number(holdsTests(a.file)))
+    .sort((a, b) => Number(isRun(b.file)) - Number(isRun(a.file)))
     .flatMap(({ file, before }) =>
       before.tests
-        .filter((t) => !take(run, t) && (holdsTests(file) || !take(other, t)))
+        .filter((t) => !take(run, t) && (isRun(file) || !take(other, t)))
         .map((t) => `${file}: test removed: \`${t}\``),
     );
 }

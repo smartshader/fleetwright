@@ -22,18 +22,18 @@ export interface Scan {
   skips: Skip[];
 }
 
-/** Whether the test runner reads the file for tests, going by its name. */
+/** Whether the file is named as a test file, whether or not a runner runs it. */
 export const isTestFile = (file: string): boolean =>
   /\.(test|spec)\./.test(file);
 
 const roots = ["it", "test", "describe", "suite", "xit", "xtest", "xdescribe"];
-const skipping = ["skip", "only", "todo", "skipIf", "runIf"];
+const skipping = ["skip", "only", "todo", "skipIf", "runIf", "fails"];
 const conditional = ["skipIf", "runIf"];
 // With any other name between a test function and its call, as in `it.next()`,
 // it is not a test.
 const modifiers = [
   ...skipping,
-  ...["each", "for", "concurrent", "sequential", "shuffle", "fails"],
+  ...["each", "for", "concurrent", "sequential", "shuffle"],
 ];
 
 /** A use of a test function, as in `it.skip.each(rows)("title", f)`. */
@@ -103,9 +103,9 @@ function invocation(node: ts.CallExpression): Chain | undefined {
   chain.called = true;
   chain.rest.push(...node.arguments);
   const last = chain.modifiers.at(-1) ?? "";
-  if (conditional.includes(last) && chain.written.endsWith(`.${last}`)) {
+  if (conditional.includes(last) && chain.written.endsWith(`.${last}`))
     chain.written += `(${node.arguments.map(canonical).join(",")})`;
-  } else chain.titled = node;
+  else chain.titled = node;
   return chain;
 }
 
@@ -140,10 +140,8 @@ function record(chain: Chain, file: string, scan: Scan): void {
     ? called
     : chain.modifiers.some((m) => m === "[]" || skipping.includes(m)) &&
       (called || isTestFile(file));
-  if (skips) {
-    const skip = `${root}${chain.written} ${title}`.trim();
-    scan.skips.push({ skip, test: title });
-  }
+  const skip = `${root}${chain.written} ${title}`.trim();
+  if (skips) scan.skips.push({ skip, test: title });
   if (!titled || !chain.modifiers.every((m) => modifiers.includes(m))) return;
   scan.titles.add(title);
   // Outside a test file `test(value)` is as likely a helper as a test.
@@ -159,10 +157,9 @@ function scripts(file: string, text: string): string[] | undefined {
     return [module, instance].flatMap((script) => {
       if (!script) return [];
       const { content } = script;
-      if (!("start" in content && "end" in content)) {
-        throw new TypeError("a script with no position");
-      }
-      return [text.slice(Number(content.start), Number(content.end))];
+      if ("start" in content && "end" in content)
+        return [text.slice(Number(content.start), Number(content.end))];
+      throw new TypeError("a script with no position");
     });
   } catch {
     return undefined;

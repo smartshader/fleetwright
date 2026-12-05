@@ -16,6 +16,7 @@ describe("skip forms", () => {
     "describe.skip('x', f)",
     "test.todo('x')",
     "it.only('x', f)",
+    "it.fails('x', f)",
     "it.skip.each([1])('x', f)",
     "test.skipIf(true)('x', f)",
     "it.runIf(false)('x', f)",
@@ -94,17 +95,11 @@ describe("skip identity", () => {
 describe("tests", () => {
   it("names a test by its title wherever it sits", () => {
     const text =
-      "test(\n  \"wrapped\",\n  async () => {},\n);\nit.each([[1]])('adds %i', f);\n" +
+      "test(\n  \"wrapped\",\n  async () => {},\n);\nit.each([[1]])('adds_%i', f);\n" +
       "it.concurrent\n  .skipIf(ci)(`slow`, f);\ntest(name, f);\n" +
       "it.each`\n  a\n  ${1}\n`('table', f);\ntest.for<{ a: string; b: number }>(rows)('typed', f);";
-    expect(tests(text)).toEqual([
-      '"wrapped"',
-      "'adds %i'",
-      "`slow`",
-      "name",
-      "'table'",
-      "'typed'",
-    ]);
+    const titles = `"wrapped" 'adds_%i' \`slow\` name 'table' 'typed'`;
+    expect(tests(text)).toEqual(titles.split(" "));
   });
 
   it.each([

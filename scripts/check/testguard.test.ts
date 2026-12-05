@@ -28,7 +28,7 @@ function check(
   return checkTests(repo.root);
 }
 
-const [a, b, c] = ["a.test.ts", "b.test.ts", "c.ts"];
+const [a, b, c] = ["server/a.test.ts", "scripts/b.test.ts", "server/c.ts"];
 const x = "it('x', f);\n";
 const skip = "it.skip('x', f);\n";
 const gone = (file: string, title = "'x'") =>
@@ -42,9 +42,9 @@ describe("removed tests", () => {
     expect(check(before, { [a]: x })).toEqual([gone(a, '"checks"')]);
   });
 
-  it("reports one that is commented out or deleted with its file", () => {
+  it("reports one commented out or deleted", () => {
     const found = check({ [a]: x, [b]: x }, { [a]: `// ${x}`, [b]: "" });
-    expect(found).toEqual([gone(a), gone(b)]);
+    expect(found).toEqual([gone(b), gone(a)]);
   });
 
   it("lets a test be edited or moved to another file", () => {
@@ -57,10 +57,17 @@ describe("removed tests", () => {
     expect(check({ [a]: x, [b]: x }, { [a]: "" })).toEqual([gone(a)]);
   });
 
-  it("does not let a test move where no runner finds it", () => {
-    expect(check({ [a]: x }, { [a]: "", [c]: x })).toEqual([gone(a)]);
-    const shared = "src/conformance/a.ts";
-    expect(check({ [a]: x }, { [a]: "", [shared]: x })).toEqual([]);
+  const idle = "server/a.spec.ts server/a.test.js web/a.test.svelte";
+  const unrun = `${idle} a.test.ts core/a.test.ts core/app/conformance/a.ts ${c}`;
+  it.each(unrun.split(" "))("never moves a test to %s", (to) => {
+    const text = to.endsWith(".svelte") ? `<script>${x}</script>` : x;
+    expect(check({ [a]: x }, { [a]: "", [to]: text })).toEqual([gone(a)]);
+  });
+
+  const ran = "core/app/src/a.test.ts plugins/p/a.test.ts web/a.spec.js";
+  const run = `${ran} packages/ui/a.test.tsx`.split(" ");
+  it.each(run)("lets a test move to %s", (to) => {
+    expect(check({ [a]: x }, { [a]: "", [to]: x })).toEqual([]);
   });
 
   it("passes the removal of a helper named like a test function", () => {
@@ -70,7 +77,7 @@ describe("removed tests", () => {
 });
 
 describe("new skips", () => {
-  it("reports a skip, a focus and a new copy of one", () => {
+  it("reports a skip, focus or copy", () => {
     const after = { [a]: skip + skip, [b]: "it.only('y', f);" };
     expect(check({ [a]: skip }, after)).toEqual([
       added(a),
@@ -82,8 +89,7 @@ describe("new skips", () => {
     const before = { [a]: "it.runIf(isCI)('x', f);" };
     const changed = { [a]: "it.runIf(false)('x', f);" };
     expect(check(before, changed)).toEqual([added(a, "it.runIf(false) 'x'")]);
-    const reflowed =
-      "describe('s', () => {\n it.runIf(\n isCI,\n )('x', f) });";
+    const reflowed = "{\n it.runIf(\n isCI,\n )('x', f) }";
     expect(check(before, { [a]: reflowed })).toEqual([]);
   });
 
