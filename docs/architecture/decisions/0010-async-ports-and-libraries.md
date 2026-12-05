@@ -24,7 +24,7 @@ functions, and the plugin's own tests supply the runtime. `domain` has no
 async code at all.
 
 **Approved libraries** are listed per crate in
-[dependencies.toml](../dependencies.toml). In short:
+[dependencies.json](../dependencies.json). In short:
 
 | Crate | Libraries |
 |---|---|

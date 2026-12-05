@@ -18,7 +18,7 @@ that is never shipped. Checks run as `cargo xtask <check>` and are wired into
 
 | Check | What it fails on |
 |---|---|
-| `deps` | A manifest that disagrees with [dependencies.toml](../dependencies.toml) |
+| `deps` | A manifest that disagrees with [dependencies.json](../dependencies.json) |
 | `diff` | New lint suppressions not on the approved list, removed or skipped tests, more than one component in a pull request, a diff over 600 changed lines (lock files and generated files excluded) |
 | `records` | A new crate, dependency or migration with no decision record added or cited |
 | `commits` | Commits that are not conventional, not signed off, or missing the AI disclosure trailer when an agent wrote them |

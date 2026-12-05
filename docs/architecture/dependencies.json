@@ -1,0 +1,46 @@
+{
+  ".": {
+    "deps": [],
+    "dev": ["@eslint/js", "eslint", "eslint-plugin-svelte", "globals", "typescript-eslint", "prettier", "prettier-plugin-svelte", "svelte", "typescript", "jscpd", "dependency-cruiser", "@types/node", "vitest", "eslint-plugin-jsdoc", "smol-toml"]
+  },
+  "web": {
+    "deps": ["@fleetwright/api-client", "@fleetwright/ui", "ai", "@ai-sdk/svelte"],
+    "dev": ["@sveltejs/adapter-auto", "@sveltejs/kit", "@sveltejs/vite-plugin-svelte", "svelte", "svelte-check", "typescript", "vite", "vitest"]
+  },
+  "packages/ui": {
+    "deps": ["ai", "@ai-sdk/svelte"],
+    "dev": ["svelte", "typescript", "vitest", "svelte-check"]
+  },
+  "packages/api-client": {
+    "deps": ["openapi-fetch"],
+    "dev": ["openapi-typescript", "typescript", "vitest"]
+  },
+  "core/domain": {
+    "deps": ["zod"],
+    "dev": ["typescript", "vitest"]
+  },
+  "core/app": {
+    "deps": ["@fleetwright/domain", "zod"],
+    "dev": ["typescript", "vitest"]
+  },
+  "server": {
+    "deps": ["@fleetwright/domain", "@fleetwright/app", "@fleetwright/forge-github", "@fleetwright/agent-claude", "@fleetwright/sandbox-ci", "@fleetwright/store-postgres", "hono", "@hono/node-server", "@hono/zod-openapi", "zod", "ai", "pino"],
+    "dev": ["typescript", "vitest"]
+  },
+  "plugins/forge-github": {
+    "deps": ["@fleetwright/domain", "@fleetwright/app", "zod"],
+    "dev": ["typescript", "vitest"]
+  },
+  "plugins/agent-claude": {
+    "deps": ["@fleetwright/domain", "@fleetwright/app", "zod"],
+    "dev": ["typescript", "vitest"]
+  },
+  "plugins/sandbox-ci": {
+    "deps": ["@fleetwright/domain", "@fleetwright/app", "zod"],
+    "dev": ["typescript", "vitest"]
+  },
+  "plugins/store-postgres": {
+    "deps": ["@fleetwright/domain", "@fleetwright/app", "drizzle-orm", "pg", "zod"],
+    "dev": ["drizzle-kit", "@types/pg", "typescript", "vitest"]
+  }
+}

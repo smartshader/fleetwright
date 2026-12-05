@@ -60,8 +60,8 @@ directory>`.
 - dependency-cruiser fails an import that points outward, joins two plugins,
   skips an entry point or is not declared in the package's manifest.
 - The dependency check compares every manifest with
-  [dependencies.toml](dependencies.toml) and fails on anything not listed.
-- Changing `dependencies.toml` needs a decision record and the owner's approval.
+  [dependencies.json](dependencies.json) and fails on anything not listed.
+- Changing `dependencies.json` needs a decision record and the owner's approval.
 
 ## Languages
 

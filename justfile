@@ -6,8 +6,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Run every local check: audit, duplication, format, lint, type check and tests.
 default: check
 
-# Audit and duplication, then format, lint, layers, type check and test.
-check: audit duplication ts-fmt-check ts-lint ts-layers ts-typecheck ts-test
+# Repository checks, audit and duplication, then format, lint, layers, type check
+# and test.
+check: repo-checks audit duplication ts-fmt-check ts-lint ts-layers ts-typecheck ts-test
 
 # Rewrite files to the expected formatting.
 fmt: install
@@ -16,6 +17,10 @@ fmt: install
 # Install TypeScript dependencies exactly as locked.
 install:
     pnpm install --frozen-lockfile
+
+# Repository checks in scripts/check/: the dependency allowlist.
+repo-checks:
+    node scripts/check/main.ts deps
 
 # npm advisories.
 audit: install
