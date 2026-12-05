@@ -9,9 +9,8 @@ import type {
 import { PortError } from "../error.ts";
 import type { DeliveryId, StorePort, TaskFilter } from "../store.ts";
 
-// Runs `operation` at once and without interruption, so it is atomic, and
-// turns what it throws into a rejection.
-function settle<T>(operation: () => T): Promise<T> {
+/** Runs `operation` at once, so atomically, and rejects with what it throws. */
+export function settle<T>(operation: () => T): Promise<T> {
   return new Promise((resolve) => {
     resolve(operation());
   });

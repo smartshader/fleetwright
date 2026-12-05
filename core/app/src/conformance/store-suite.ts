@@ -16,8 +16,8 @@ import {
   type TaskId,
 } from "@fleetwright/domain";
 import { describe, expect, it } from "vitest";
-import { PortError, type PortErrorKind } from "../error.ts";
 import { toDeliveryId, type StorePort } from "../store.ts";
+import { expectFails } from "./expect-fails.ts";
 
 /** Makes a new, empty store: a suite relies on seeing only its own data. */
 export type MakeStore = () => StorePort | Promise<StorePort>;
@@ -60,14 +60,6 @@ function event(run: number, seq: number): TraceEvent {
     kind: "agent.message",
     payload: { text: `message ${String(seq)}` },
   });
-}
-
-async function expectFails(
-  result: Promise<unknown>,
-  kind: PortErrorKind,
-): Promise<void> {
-  await expect(result).rejects.toBeInstanceOf(PortError);
-  await expect(result).rejects.toMatchObject({ kind });
 }
 
 async function claimAtOnce(store: StorePort): Promise<Task[]> {
