@@ -1,3 +1,6 @@
 packages:
+  - core/*
+  - server
+  - plugins/*
   - web
   - packages/*

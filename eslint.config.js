@@ -1,4 +1,5 @@
 import js from "@eslint/js";
+import jsdoc from "eslint-plugin-jsdoc";
 import svelte from "eslint-plugin-svelte";
 import globals from "globals";
 import ts from "typescript-eslint";
@@ -16,7 +17,7 @@ const entryPointOnly = [
   },
 ];
 
-// The web layer never calls a model provider.
+// No code calls a model provider.
 // See docs/architecture/decisions/0005-ai-sdk-ui-only.md.
 const modelProviders = [
   {
@@ -36,8 +37,22 @@ const modelProviders = [
       "@ai-sdk/amazon-bedrock",
       "@ai-sdk/azure",
     ],
-    message: "The web layer never calls a model provider. See ADR 0005.",
+    message: "No code calls a model provider. See ADR 0005.",
   },
+];
+
+const backend = ["{core,server,plugins,scripts}/**/*.ts", "*.config.ts"];
+const tests = ["**/*.test.ts"];
+
+// Exported declarations and their public members carry a doc comment.
+const documented = [
+  "TSInterfaceDeclaration",
+  "TSTypeAliasDeclaration",
+  "TSEnumDeclaration",
+  "TSPropertySignature",
+  "TSMethodSignature",
+  "PropertyDefinition[accessibility!='private']",
+  "ExportNamedDeclaration > VariableDeclaration",
 ];
 
 export default ts.config(
@@ -51,6 +66,10 @@ export default ts.config(
   },
   js.configs.recommended,
   ...ts.configs.strict,
+  ...ts.configs.strictTypeChecked.map((config) => ({
+    ...config,
+    files: backend,
+  })),
   ...svelte.configs.recommended,
   {
     languageOptions: {
@@ -106,6 +125,77 @@ export default ts.config(
       "no-restricted-imports": [
         "error",
         { patterns: [...entryPointOnly, ...modelProviders] },
+      ],
+    },
+  },
+  {
+    files: backend,
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      "@typescript-eslint/switch-exhaustiveness-check": [
+        "error",
+        { considerDefaultExhaustiveForUnions: false },
+      ],
+      "no-restricted-imports": ["error", { patterns: modelProviders }],
+    },
+  },
+  {
+    files: ["{core,server,plugins,scripts,packages}/**/*.ts"],
+    ignores: [...tests, "**/*.d.ts", "**/*.config.ts"],
+    plugins: { jsdoc },
+    rules: {
+      "jsdoc/require-jsdoc": [
+        "error",
+        {
+          publicOnly: true,
+          require: {
+            ArrowFunctionExpression: true,
+            ClassDeclaration: true,
+            FunctionDeclaration: true,
+            FunctionExpression: true,
+            MethodDefinition: true,
+          },
+          contexts: documented,
+          enableFixer: false,
+        },
+      ],
+      "jsdoc/require-description": ["error", { contexts: ["any"] }],
+      "jsdoc/no-blank-blocks": "error",
+      "jsdoc/check-tag-names": ["error", { typed: true }],
+      "jsdoc/check-param-names": "error",
+      "jsdoc/no-types": "error",
+    },
+  },
+  {
+    // core/ reads no clock and makes no random values; both arrive as arguments.
+    files: ["core/**"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { globals: ["Date", "crypto"], checkGlobalObject: true },
+      ],
+      "no-restricted-properties": [
+        "error",
+        { object: "Math", property: "random" },
+      ],
+    },
+  },
+  {
+    files: ["{core,plugins}/**/*.ts"],
+    ignores: tests,
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            ":matches(NewExpression, CallExpression)[callee.name='Error']",
+          message: "Throw a typed error. See docs/architecture/06-errors.md.",
+        },
       ],
     },
   },

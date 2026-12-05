@@ -6,8 +6,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Run every local check: audit, duplication, format, lint, type check and tests.
 default: check
 
-# Audit and duplication, then format, lint, type check and test.
-check: audit duplication ts-fmt-check ts-lint ts-typecheck ts-test
+# Audit and duplication, then format, lint, layers, type check and test.
+check: audit duplication ts-fmt-check ts-lint ts-layers ts-typecheck ts-test
 
 # Rewrite files to the expected formatting.
 fmt: install
@@ -33,6 +33,10 @@ ts-fmt-check: install
 ts-lint: install
     pnpm lint
 
+# TypeScript: layer direction, entry points, declared imports and no IO in core/.
+ts-layers: install
+    pnpm layers
+
 # TypeScript: strict type check.
 ts-typecheck: install
     pnpm typecheck
@@ -40,3 +44,15 @@ ts-typecheck: install
 # TypeScript: tests.
 ts-test: install
     pnpm test
+
+# Start the throwaway database for plugin conformance tests, or reuse it.
+db port="5433" name="fleetwright-test-pg":
+    if docker container inspect {{name}} >/dev/null 2>&1; then docker start {{name}} >/dev/null; else \
+        docker run --detach --name {{name}} --publish 127.0.0.1:{{port}}:5432 \
+            --env POSTGRES_USER=fleetwright --env POSTGRES_PASSWORD=fleetwright \
+            --env POSTGRES_DB=fleetwright_test postgres:18 >/dev/null; fi
+    for attempt in {1..60}; do \
+        docker exec {{name}} pg_isready --quiet --host 127.0.0.1 --username fleetwright && break; \
+        if ((attempt == 60)); then docker logs {{name}}; exit 1; fi; sleep 1; done
+    address=$(docker port {{name}} 5432/tcp | head -n 1); \
+        echo "export TEST_DATABASE_URL=postgres://fleetwright:fleetwright@localhost:${address##*:}/fleetwright_test"
