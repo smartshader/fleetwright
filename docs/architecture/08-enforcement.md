@@ -53,7 +53,7 @@ and is listed so nobody assumes a check exists.
 | Diff size cap | Diff check: 600 changed lines, lock files and generated files excluded | Automated |
 | New dependency needs approval | Dependency check; `dependencies.toml` is a protected path | Automated |
 | No `*` versions or git and URL sources | Dependency check | Automated |
-| Dependency licences and advisories | `pnpm audit` | Automated |
+| Dependency licences and advisories | `pnpm audit`; `cargo-deny` too until the move removes the Rust | Automated |
 | Breaking API contract changes | Contract diff against `main`; a stale contract or client also fails | Automated |
 | Conventional commits, sign-off, AI disclosure trailer | Commit check | Automated |
 | New package, dependency or migration has a decision record | Record check | Automated |
@@ -62,8 +62,9 @@ and is listed so nobody assumes a check exists.
 ## Protected paths
 
 `.github/`, `docs/architecture/`, `infra/`, `justfile`, lint, format, type check
-and dependency-cruiser configuration, `dependencies.toml`, `approved-suppressions.toml`, `AGENTS.md`
-files, database migrations, `README.md`, `CONTRIBUTING.md`, `LICENSE`.
+and dependency-cruiser configuration, `dependencies.toml`,
+`approved-suppressions.toml`, `AGENTS.md` files, database migrations,
+`README.md`, `CONTRIBUTING.md`, `LICENSE`.
 
 What protection means: an agent changes a protected path only when its issue
 says so in as many words, under an "Allowed paths" heading or in the goal. The

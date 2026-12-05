@@ -34,9 +34,9 @@ from Rust is under way: write no new Rust, and port from git history.
   [06-errors.md](docs/architecture/06-errors.md).
 - **Protected paths** need the owner's approval: `.github/`,
   `docs/architecture/`, `infra/`, `justfile`, lint, format, type check and
-  dependency-cruiser configuration,
-  `AGENTS.md` files, migrations, `README.md`, `CONTRIBUTING.md`, `LICENSE`.
-  Do not edit them unless the issue asks for exactly that.
+  dependency-cruiser configuration, `AGENTS.md` files, migrations, `README.md`,
+  `CONTRIBUTING.md`, `LICENSE`. Do not edit them unless the issue asks for
+  exactly that.
 
 ## When you finish
 

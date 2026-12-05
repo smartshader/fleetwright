@@ -34,7 +34,7 @@ of #42). See [decision 0012](decisions/0012-typescript-only.md).
    Claude or HTTP. Those live in plugins.
 2. **The fastest route must be the correct route.** If a rule matters, a build
    or CI check enforces it. Rules that rely on memory get broken.
-3. **Design before code.** New structure (a crate, port, table or dependency)
+3. **Design before code.** New structure (a package, port, table or dependency)
    starts as a decision record, not as a pull request full of code.
 4. **Keep it small.** The MVP has no gateway, no routing, no budgets and no
    policy engine. Later components are named here so they have a place to go,
